@@ -520,6 +520,14 @@ pub enum Resolver<'gc> {
     None,
 }
 
+fn sticky_resolver<'gc>(v: Value<'gc>) -> Resolver<'gc> {
+    match v {
+        Value::Object(o) if o.as_function().is_some() => Resolver::Function(o),
+        Value::Null | Value::Undefined => Resolver::None,
+        _ => Resolver::Stop,
+    }
+}
+
 /// The resolver for `x` (SPEC 2): the first own `__resolve` entry up the chain that counts.
 pub fn find_resolver<'gc>(
     mut y: Value<'gc>,
@@ -531,6 +539,9 @@ pub fn find_resolver<'gc>(
             return Err(Error::PrototypeRecursionLimit);
         }
         if let Some(v) = p.get_local_stored(istr!("__resolve"), activation) {
+            if p.is_resolve_sticky() {
+                return Ok(sticky_resolver(v));
+            }
             match v {
                 Value::Object(o) if o.as_function().is_some() => return Ok(Resolver::Function(o)),
                 Value::Object(o) if o.as_display_object_no_super().is_none() => {

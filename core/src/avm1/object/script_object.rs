@@ -102,6 +102,10 @@ struct ObjectData<'gc> {
     /// sets it, whatever the value (and `addProperty("__proto__")` sets it to `undefined`);
     /// deleting the entry leaves it. SWF 7+ lookups follow it even with no entry.
     proto_link: Option<Value<'gc>>,
+    /// Set when an object is stored to this object's own `__resolve`, never cleared (SPEC 2).
+    /// It picks FP 7's resolver rules, which every object followed there, so in Flash it is
+    /// probably a fast-path bit rather than a designed mode.
+    resolve_sticky: bool,
 }
 
 impl fmt::Debug for Object<'_> {
@@ -142,6 +146,7 @@ impl<'gc> Object<'gc> {
                 interfaces: None,
                 watchers: PropertyMap::new(),
                 proto_link: None,
+                resolve_sticky: false,
             }),
         ));
         if let Some(proto) = proto {
@@ -165,6 +170,7 @@ impl<'gc> Object<'gc> {
                 interfaces: None,
                 watchers: PropertyMap::new(),
                 proto_link: None,
+                resolve_sticky: false,
             }),
         ))
     }
@@ -325,7 +331,7 @@ impl<'gc> Object<'gc> {
             return Err(Error::ThrownValue(e));
         }
 
-        // A read-only `__proto__` rejects the store, and the link isn't set (SPEC 5.6).
+        // A read-only `__resolve` rejects the store, and the flag isn't set (SPEC 2).
         let read_only = self
             .0
             .borrow()
@@ -713,8 +719,8 @@ impl<'gc> Object<'gc> {
         );
     }
 
-    /// Bookkeeping for a store of `value` under `name` on this object: the internal
-    /// prototype link (SPEC 5.6).
+    /// Bookkeeping for a store of `value` under `name` on this object: the sticky flag
+    /// (SPEC 2) and the internal prototype link (SPEC 5.6).
     fn note_store(
         self,
         name: AvmString<'gc>,
@@ -730,10 +736,20 @@ impl<'gc> Object<'gc> {
                 name.eq_ignore_case(n)
             }
         };
-        if matches(b"__proto__") {
+        if matches(b"__resolve") {
+            if let Value::Object(o) = value
+                && o.as_display_object_no_super().is_none()
+            {
+                self.0.borrow_mut(mc).resolve_sticky = true;
+            }
+        } else if matches(b"__proto__") {
             let mut write = self.0.borrow_mut(mc);
             write.proto_link = Some(value);
         }
+    }
+
+    pub fn is_resolve_sticky(self) -> bool {
+        self.0.borrow().resolve_sticky
     }
 
     pub fn proto_link(self) -> Option<Value<'gc>> {
