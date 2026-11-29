@@ -40,7 +40,6 @@ use crate::vminterface::Instantiator;
 use chardetng::EncodingDetector;
 use encoding_rs::{UTF_8, WINDOWS_1252};
 use gc_arena::Collect;
-use indexmap::IndexMap;
 use memchr::memmem;
 use ruffle_common::tag_utils::LoadBytesInfo;
 use ruffle_macros::istr;
@@ -743,8 +742,33 @@ impl<'gc> MovieLoader<'gc> {
                                 clip,
                             );
 
-                            for key in clip_object.get_keys(&mut activation, true) {
-                                clip_object.delete(&mut activation, key);
+                            if replacing_root_movie {
+                                // resolve-research `root_replace_props`: the root object is
+                                // reused, so every old entry goes, DontDelete or not (holes in
+                                // the slot layout, SPEC 5.4). What the onLoad events write from
+                                // here on stays. The old movie has been through frame 1, so a
+                                // fresh root has its entries first.
+                                crate::avm1::finish_root_setup(clip_object, &mut activation);
+                                let version_name =
+                                    AvmString::new_ascii_static(activation.gc(), b"$version");
+                                let version = clip_object.own_data(version_name);
+                                clip_object.clear_entries(activation.gc());
+                                // `$version` is appended now, before the onLoad events write
+                                // anything (`root_replace_props`: it lists before them).
+                                if let Some(version) = version {
+                                    clip_object.define_value(
+                                        activation.gc(),
+                                        version_name,
+                                        version,
+                                        Attribute::empty(),
+                                    );
+                                }
+                                clip_object.set_root_setup_pending(activation.gc(), true);
+                                clip_object.set_fresh_root(activation.gc(), false);
+                            } else {
+                                for key in clip_object.get_keys(&mut activation, true) {
+                                    clip_object.delete(&mut activation, key);
+                                }
                             }
                         }
                     }
@@ -789,20 +813,16 @@ impl<'gc> MovieLoader<'gc> {
 
         let movie = SwfMovieData::from_data(&body, url, loader_url, None)?;
         player.mutate_with_update_context(|uc| {
-            // Make a copy of the properties on the root, so we can put them back after replacing it
-            let mut root_properties: IndexMap<AvmString, Value> = IndexMap::new();
-            if let Some(root) = uc.stage.root_clip()
-                && let Some(root_object) = root.object1()
-            {
-                let mut activation =
-                    Activation::from_nothing(uc, ActivationIdentifier::root("unknown"), root);
-                for key in root_object.get_keys(&mut activation, true) {
-                    let val = root_object
-                        .get_stored(key, &mut activation)
-                        .unwrap_or(Value::Undefined);
-                    root_properties.insert(key, val);
-                }
-            }
+            // resolve-research SPEC 5.4, `root_replace_props`: Flash reuses the root object.
+            // Ruffle makes a new one, so move the old one's state across: its own entries (`$version`,
+            // then what the onLoad events wrote since the load start cleared it) as they are,
+            // flags included; its slot layout and sticky flag; `_lockroot`. `constructor` and
+            // `__proto__` stay deferred.
+            let old_root_clip = uc.stage.root_clip();
+            let old_state = old_root_clip.and_then(|root| {
+                let o = root.object1()?;
+                Some((o.own_entries(), o.slot_layout(), o.is_resolve_sticky(), root.lock_root()))
+            });
 
             uc.replace_root_movie(movie);
 
@@ -814,15 +834,21 @@ impl<'gc> MovieLoader<'gc> {
                 ml.replace_root_movie(root_clip);
             }
 
-            // Add the copied properties back onto the new root
-            if !root_properties.is_empty()
+            if let Some((entries, layout, sticky, lock_root)) = old_state
                 && let Some(root) = uc.stage.root_clip()
                 && let Some(clip_object) = root.object1()
             {
-                let mut activation =
-                    Activation::from_nothing(uc, ActivationIdentifier::root("unknown"), root);
-                for (key, val) in root_properties {
-                    let _ = clip_object.set(key, val, &mut activation);
+                // The old root's entries already hold `$version`, appended at the load start.
+                clip_object.clear_entries(uc.gc());
+                for (name, property) in entries {
+                    clip_object.push_entry(uc.gc(), name, property);
+                }
+                clip_object.set_slot_layout(uc.gc(), layout);
+                clip_object.set_resolve_sticky(uc.gc(), sticky);
+                clip_object.set_root_setup_pending(uc.gc(), true);
+                clip_object.set_fresh_root(uc.gc(), false);
+                if lock_root {
+                    root.set_lock_root(true);
                 }
             }
 
@@ -1812,7 +1838,35 @@ impl<'gc> MovieLoader<'gc> {
                         let activation = Activation::from_nothing(uc, id, mc.into());
                         let new_proto = activation.resolve_prototype([istr!("MovieClip")]);
 
-                        if let Some(new_proto) = new_proto {
+                        let replacing_level0 = activation
+                            .context
+                            .stage
+                            .root_clip()
+                            .is_some_and(|root| DisplayObject::ptr_eq(root, mc.into()));
+                        if replacing_level0 {
+                            // resolve-research SPEC 5.4: the same object; every old entry
+                            // becomes a hole (length, `cap` and the sticky flag are kept), then
+                            // the new `$version` is appended. `constructor` and `__proto__`
+                            // are deferred again.
+                            let layout = object.slot_layout();
+                            object.clear_entries(activation.gc());
+                            object.set_slot_layout(activation.gc(), layout);
+                            if let Some(new_proto) = new_proto {
+                                object.set_proto_link(activation.gc(), new_proto);
+                            }
+                            let version_string = activation
+                                .context
+                                .system
+                                .get_version_string(activation.context.player_version);
+                            object.define_value(
+                                activation.gc(),
+                                AvmString::new_ascii_static(activation.gc(), b"$version"),
+                                AvmString::new_utf8(activation.gc(), version_string).into(),
+                                Attribute::empty(),
+                            );
+                            object.set_root_setup_pending(activation.gc(), true);
+                            object.set_fresh_root(activation.gc(), false);
+                        } else if let Some(new_proto) = new_proto {
                             object.define_value(
                                 activation.gc(),
                                 istr!("__proto__"),

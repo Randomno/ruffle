@@ -789,6 +789,40 @@ impl<'gc> Object<'gc> {
         write.properties.remove(WStr::from_units(b"__proto__"), true);
     }
 
+    /// Removes every own entry, leaving holes in the slot layout.
+    pub fn clear_entries(self, mc: &Mutation<'gc>) {
+        let mut write = self.0.borrow_mut(mc);
+        write.had_proto_entry = false;
+        let keys: Vec<_> = write.properties.iter().map(|(k, _)| k).collect();
+        for k in keys {
+            write.properties.remove(k, true);
+        }
+    }
+
+    /// The own entries, attributes included, oldest first.
+    pub fn own_entries(self) -> Vec<(AvmString<'gc>, Property<'gc>)> {
+        self.0
+            .borrow()
+            .properties
+            .iter_insertion_order()
+            .map(|(k, p)| (k, p.clone()))
+            .collect()
+    }
+
+    /// Appends an entry as is (attributes included), with no store bookkeeping.
+    pub fn push_entry(self, mc: &Mutation<'gc>, name: AvmString<'gc>, property: Property<'gc>) {
+        self.0.borrow_mut(mc).properties.insert(name, property, true);
+    }
+
+    /// An own data value, by exact name.
+    pub fn own_data(self, name: AvmString<'gc>) -> Option<Value<'gc>> {
+        self.0.borrow().properties.get(name, true).map(|p| p.data())
+    }
+
+    pub fn set_resolve_sticky(self, mc: &Mutation<'gc>, sticky: bool) {
+        self.0.borrow_mut(mc).resolve_sticky = sticky;
+    }
+
     pub fn own_entry_count(self) -> usize {
         self.0.borrow().properties.len()
     }
