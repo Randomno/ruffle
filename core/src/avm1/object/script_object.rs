@@ -8,7 +8,7 @@ use crate::avm1::{ObjectPtr, Value};
 use crate::context::UpdateContext;
 use crate::display_object::{DisplayObject, TDisplayObject as _};
 use crate::ecma_conversions::f64_to_wrapping_i32;
-use crate::string::{AvmString, StringContext};
+use crate::string::{AvmString, StringContext, WStr};
 use core::{fmt, mem};
 use gc_arena::lock::RefLock;
 use gc_arena::{Collect, DynamicRoot, Gc, GcWeak, Mutation, Rootable};
@@ -98,6 +98,10 @@ struct ObjectData<'gc> {
     properties: PropertyMap<'gc, Property<'gc>>,
     interfaces: Option<Vec<Object<'gc>>>,
     watchers: PropertyMap<'gc, Watcher<'gc>>,
+    /// The internal prototype link (resolve-research SPEC 5.6). Every store of `__proto__`
+    /// sets it, whatever the value (and `addProperty("__proto__")` sets it to `undefined`);
+    /// deleting the entry leaves it. SWF 7+ lookups follow it even with no entry.
+    proto_link: Option<Value<'gc>>,
 }
 
 impl fmt::Debug for Object<'_> {
@@ -137,6 +141,7 @@ impl<'gc> Object<'gc> {
                 properties: PropertyMap::new(),
                 interfaces: None,
                 watchers: PropertyMap::new(),
+                proto_link: None,
             }),
         ));
         if let Some(proto) = proto {
@@ -159,6 +164,7 @@ impl<'gc> Object<'gc> {
                 properties: PropertyMap::new(),
                 interfaces: None,
                 watchers: PropertyMap::new(),
+                proto_link: None,
             }),
         ))
     }
@@ -190,6 +196,7 @@ impl<'gc> Object<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<(), Error<'gc>> {
         // TODO: Call watchers.
+        self.note_store(name, value, activation.is_case_sensitive(), activation.gc());
         match self
             .0
             .borrow_mut(activation.gc())
@@ -316,6 +323,17 @@ impl<'gc> Object<'gc> {
             )
         {
             return Err(Error::ThrownValue(e));
+        }
+
+        // A read-only `__proto__` rejects the store, and the link isn't set (SPEC 5.6).
+        let read_only = self
+            .0
+            .borrow()
+            .properties
+            .get(name, activation.is_case_sensitive())
+            .is_some_and(|p| !p.is_overwritable());
+        if !read_only {
+            self.note_store(name, value, activation.is_case_sensitive(), activation.gc());
         }
 
         match self
@@ -511,6 +529,12 @@ impl<'gc> Object<'gc> {
             return;
         }
 
+        // An accessor named `__proto__` replaces the link with a non-object (`link_plain` 3).
+        if name.eq_ignore_case(WStr::from_units(b"__proto__")) {
+            let mut write = self.0.borrow_mut(gc_context);
+            write.proto_link = Some(Value::Undefined);
+        }
+
         match self.0.borrow_mut(gc_context).properties.entry(name, false) {
             Entry::Occupied(mut entry) => entry.get_mut().set_virtual(getter, setter),
             Entry::Vacant(entry) => entry.insert(Property::new_virtual(getter, setter, attributes)),
@@ -538,6 +562,17 @@ impl<'gc> Object<'gc> {
         //`super` cannot have properties defined on it
         if self.as_super_object().is_some() {
             return;
+        }
+
+        // An accessor named `__proto__` replaces the link with a non-object (`link_plain` 3).
+        let is_proto = if activation.is_case_sensitive() {
+            &*name == WStr::from_units(b"__proto__")
+        } else {
+            name.eq_ignore_case(WStr::from_units(b"__proto__"))
+        };
+        if is_proto {
+            let mut write = self.0.borrow_mut(activation.gc());
+            write.proto_link = Some(Value::Undefined);
         }
 
         match self
@@ -669,11 +704,40 @@ impl<'gc> Object<'gc> {
             return;
         }
 
+        let name = name.into();
+        self.note_store(name, value, true, gc_context);
         self.0.borrow_mut(gc_context).properties.insert(
-            name.into(),
+            name,
             Property::new_stored(value, attributes),
             true,
         );
+    }
+
+    /// Bookkeeping for a store of `value` under `name` on this object: the internal
+    /// prototype link (SPEC 5.6).
+    fn note_store(
+        self,
+        name: AvmString<'gc>,
+        value: Value<'gc>,
+        case_sensitive: bool,
+        mc: &Mutation<'gc>,
+    ) {
+        let matches = |n: &[u8]| {
+            let n = WStr::from_units(n);
+            if case_sensitive {
+                &*name == n
+            } else {
+                name.eq_ignore_case(n)
+            }
+        };
+        if matches(b"__proto__") {
+            let mut write = self.0.borrow_mut(mc);
+            write.proto_link = Some(value);
+        }
+    }
+
+    pub fn proto_link(self) -> Option<Value<'gc>> {
+        self.0.borrow().proto_link
     }
 
     pub fn slot_layout(self) -> crate::avm1::property_map::SlotLayout {
@@ -737,7 +801,32 @@ impl<'gc> Object<'gc> {
             return zuper.proto(activation);
         }
 
-        self.get_data(istr!("__proto__"), activation)
+        // `instanceof`, `isPrototypeOf`, inherited setters and `for..in` follow the link only
+        // while the object owns a `__proto__` entry, of any kind (SPEC 5.6, `link_plain`).
+        let read = self.0.borrow();
+        match read
+            .properties
+            .get(istr!("__proto__"), activation.is_case_sensitive())
+        {
+            Some(entry) => read.proto_link.unwrap_or_else(|| entry.data()),
+            None => Value::Undefined,
+        }
+    }
+
+    /// The next object for a member or name lookup. SWF 7+ code follows the internal link,
+    /// with or without an entry; SWF 6 code stops at a missing entry, like
+    /// `proto()` (SPEC 5.6, `link_plain`, `link_mixed`: the reading code's version counts).
+    pub fn lookup_proto(self, activation: &mut Activation<'_, 'gc>) -> Value<'gc> {
+        if self.as_super_object().is_some() || activation.swf_version() < 7 {
+            return self.proto(activation);
+        }
+        let read = self.0.borrow();
+        read.proto_link
+            .or_else(|| {
+                read.properties
+                    .get(istr!("__proto__"), activation.is_case_sensitive())
+                    .map(|p| p.data())
+            })
             .unwrap_or(Value::Undefined)
     }
 
@@ -762,7 +851,7 @@ impl<'gc> Object<'gc> {
         if dobj.is_none_or(|o| !o.avm1_removed()) {
             if self.has_own_property(activation, name) {
                 return true;
-            } else if let Value::Object(proto) = self.proto(activation)
+            } else if let Value::Object(proto) = self.lookup_proto(activation)
                 && proto.has_property(activation, name)
             {
                 return true;

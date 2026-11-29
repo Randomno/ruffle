@@ -220,7 +220,7 @@ impl<'gc> Object<'gc> {
                 return Ok(value);
             }
 
-            proto = p.proto(activation);
+            proto = p.lookup_proto(activation);
             depth += 1;
         }
 
@@ -492,7 +492,7 @@ pub fn search_prototype<'gc>(
             return Ok(Some((value, depth)));
         }
 
-        proto = p.proto(activation);
+        proto = p.lookup_proto(activation);
         depth += 1;
     }
 
@@ -522,7 +522,7 @@ pub fn find_resolve_method<'gc>(
             return Ok(Some(value));
         }
 
-        proto = p.proto(activation);
+        proto = p.lookup_proto(activation);
         depth += 1;
     }
 
