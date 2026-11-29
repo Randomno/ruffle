@@ -4,7 +4,7 @@ use crate::avm1::activation::Activation;
 use crate::avm1::callable_value::CallableValue;
 use crate::avm1::error::Error;
 use crate::avm1::object::stage_object::resolve_path_property;
-use crate::avm1::object::{Resolver, find_resolver};
+use crate::avm1::object::{Resolver, find_resolver, lookup_past_own};
 use ruffle_macros::istr;
 use crate::avm1::property::Attribute;
 use crate::avm1::{Object, Value};
@@ -151,7 +151,8 @@ impl<'gc> Scope<'gc> {
                 }
 
                 // A miss on this scope: its `__resolve` is asked before the next scope
-                // (resolve-research SPEC 1, 2).
+                // (resolve-research SPEC 1, 2), after the scope's deferred entries (SPEC 5).
+                lookup_past_own(values, activation);
                 match find_resolver(values.into(), activation)? {
                     Resolver::Function(resolve) => {
                         let v = resolve.call(

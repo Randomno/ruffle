@@ -23,7 +23,7 @@ use crate::avm1::globals::xml::Xml;
 use crate::avm1::globals::xml_socket::XmlSocket;
 use crate::avm1::object::super_object::SuperObject;
 use crate::avm1::xml::XmlNode;
-use crate::avm1::{Activation, Error, Value};
+use crate::avm1::{Activation, Attribute, Error, Value};
 use crate::bitmap::bitmap_data::BitmapData;
 use crate::display_object::{
     Avm1Button, DisplayObject, EditText, MovieClip, TDisplayObject as _, Video,
@@ -492,6 +492,11 @@ pub fn search_prototype<'gc>(
             return Ok(Some((value, depth)));
         }
 
+        if depth == 0 && call_resolve_fn {
+            // The lookup goes past the object's own properties.
+            lookup_past_own(p, activation);
+        }
+
         proto = p.lookup_proto(activation);
         depth += 1;
     }
@@ -504,7 +509,13 @@ pub fn search_prototype<'gc>(
                 return Ok(Some((result, 0)));
             }
             Resolver::Stop => return Ok(Some((Value::Undefined, 0))),
-            Resolver::None => {}
+            Resolver::None => {
+                // Ruffle issue 6707 (SPEC 5.6): at SWF 7+ a member miss that found nothing
+                // at all gives a clip its missing entries back.
+                if let Value::Object(o) = orig_proto {
+                    heal_after_failed_miss(o, activation);
+                }
+            }
         }
     }
 
@@ -555,3 +566,96 @@ pub fn find_resolver<'gc>(
     }
     Ok(Resolver::None)
 }
+
+fn is_level0<'gc>(obj: Object<'gc>, activation: &Activation<'_, 'gc>) -> bool {
+    activation
+        .context
+        .stage
+        .root_clip()
+        .and_then(|r| r.object1())
+        .is_some_and(|r| std::ptr::eq(r.as_ptr(), obj.as_ptr()))
+}
+
+/// Adds whichever of `constructor` and `__proto__` the clip lacks, `constructor` first.
+/// Returns false if it lacked neither.
+pub(crate) fn add_missing_entries<'gc>(obj: Object<'gc>, activation: &mut Activation<'_, 'gc>) -> bool {
+    let Some(link) = obj.proto_link() else {
+        return false;
+    };
+    // A clip that never had its entries (a fresh `_level0`, a SWF 5 sprite) gets copies of its
+    // link. One whose entry was deleted gets `MovieClip.prototype`, whatever the link holds:
+    // a later write, a watcher's value or a registered class (`link_clip` 1, 3, 10).
+    let proto = if obj.had_proto_entry() {
+        match movie_clip_prototype(activation) {
+            Some(p) => p,
+            None => link,
+        }
+    } else {
+        link
+    };
+    let lacks_constructor = !obj.has_own_property(activation, istr!("constructor"));
+    let lacks_proto = !obj.has_own_property(activation, istr!("__proto__"));
+    if !lacks_constructor && !lacks_proto {
+        return false;
+    }
+    let attrs = Attribute::DONT_ENUM | Attribute::DONT_DELETE;
+    if lacks_constructor {
+        let constructor = match proto {
+            Value::Object(p) => p.get_data(istr!("constructor"), activation),
+            _ => None,
+        }
+        .unwrap_or(Value::Undefined);
+        obj.define_value(activation.gc(), istr!("constructor"), constructor, attrs);
+    }
+    if lacks_proto {
+        obj.define_value(activation.gc(), istr!("__proto__"), proto, attrs);
+    }
+    true
+}
+
+fn movie_clip_prototype<'gc>(activation: &mut Activation<'_, 'gc>) -> Option<Value<'gc>> {
+    let class = activation.resolve_class([istr!("MovieClip")])?;
+    class.prototype(activation)
+}
+
+/// A lookup on `obj` goes past its own properties (a miss, or a hit up the chain). A clip that
+/// lacks `constructor`/`__proto__` adds them here below SWF 7 (SPEC 5.6).
+pub fn lookup_past_own<'gc>(obj: Object<'gc>, activation: &mut Activation<'_, 'gc>) {
+    let Some(dobj) = obj.as_display_object_no_super() else {
+        return;
+    };
+    // A clip whose link isn't an object (a primitive, `null` or `undefined` was stored, or an
+    // accessor named `__proto__` was added) gets `MovieClip.prototype` back, in place
+    // (SPEC 5.6, `proto_heal` cb/cn, `link_clip` 5, 7, 8). The point at which Flash does this is
+    // untested; here it is the first lookup that goes past the clip's own properties.
+    if let Some(link) = obj.proto_link()
+        && !matches!(link, Value::Object(_))
+        && obj.has_own_property(activation, istr!("__proto__"))
+        && let Some(mp) = movie_clip_prototype(activation)
+    {
+        obj.reset_proto_in_place(activation.gc(), mp);
+    }
+    // Only a missing `__proto__` starts it: a clip that lost only `constructor` keeps it lost
+    // (`proto_heal`, clip ck, at SWF 6 and 15).
+    if obj.proto_link().is_none() || obj.has_own_property(activation, istr!("__proto__")) {
+        return;
+    }
+    if dobj.swf_version() < 7 {
+        add_missing_entries(obj, activation);
+    }
+}
+
+/// The heal of Ruffle issue 6707 at SWF 7+: a member miss that found nothing at all, with no
+/// resolver, adds a clip's missing entries. `_level0`'s don't come back.
+fn heal_after_failed_miss<'gc>(obj: Object<'gc>, activation: &mut Activation<'_, 'gc>) {
+    let Some(dobj) = obj.as_display_object_no_super() else {
+        return;
+    };
+    if dobj.swf_version() >= 7
+        && !is_level0(obj, activation)
+        && !obj.has_own_property(activation, istr!("__proto__"))
+    {
+        add_missing_entries(obj, activation);
+    }
+}
+

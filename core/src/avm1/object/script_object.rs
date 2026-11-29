@@ -102,6 +102,10 @@ struct ObjectData<'gc> {
     /// sets it, whatever the value (and `addProperty("__proto__")` sets it to `undefined`);
     /// deleting the entry leaves it. SWF 7+ lookups follow it even with no entry.
     proto_link: Option<Value<'gc>>,
+    /// Whether this object has ever had a `__proto__` entry. A clip that never had one
+    /// (a fresh `_level0`, a SWF 5 sprite) gets its link copied in when its entries are
+    /// added; one whose entry was deleted gets `MovieClip.prototype` back (`link_clip`).
+    had_proto_entry: bool,
     /// Set when an object is stored to this object's own `__resolve`, never cleared (SPEC 2).
     /// It picks FP 7's resolver rules, which every object followed there, so in Flash it is
     /// probably a fast-path bit rather than a designed mode.
@@ -146,6 +150,7 @@ impl<'gc> Object<'gc> {
                 interfaces: None,
                 watchers: PropertyMap::new(),
                 proto_link: None,
+                had_proto_entry: false,
                 resolve_sticky: false,
             }),
         ));
@@ -170,6 +175,7 @@ impl<'gc> Object<'gc> {
                 interfaces: None,
                 watchers: PropertyMap::new(),
                 proto_link: None,
+                had_proto_entry: false,
                 resolve_sticky: false,
             }),
         ))
@@ -329,6 +335,17 @@ impl<'gc> Object<'gc> {
             )
         {
             return Err(Error::ThrownValue(e));
+        }
+
+        // Assigning `__proto__` to a clip that lacks its entries adds both first, `constructor`
+        // first (resolve-research SPEC 5.1, `quirk_sizes_proto_set`).
+        if name.eq_ignore_case(WStr::from_units(b"__proto__"))
+            && let Some(dobj) = self.as_display_object_no_super()
+            && self.proto_link().is_some()
+            && !self.has_own_property(activation, name)
+            && dobj.swf_version() < 7
+        {
+            crate::avm1::object::add_missing_entries(self, activation);
         }
 
         // A read-only `__resolve` rejects the store, and the flag isn't set (SPEC 2).
@@ -539,6 +556,7 @@ impl<'gc> Object<'gc> {
         if name.eq_ignore_case(WStr::from_units(b"__proto__")) {
             let mut write = self.0.borrow_mut(gc_context);
             write.proto_link = Some(Value::Undefined);
+            write.had_proto_entry = true;
         }
 
         match self.0.borrow_mut(gc_context).properties.entry(name, false) {
@@ -579,6 +597,7 @@ impl<'gc> Object<'gc> {
         if is_proto {
             let mut write = self.0.borrow_mut(activation.gc());
             write.proto_link = Some(Value::Undefined);
+            write.had_proto_entry = true;
         }
 
         match self
@@ -745,6 +764,7 @@ impl<'gc> Object<'gc> {
         } else if matches(b"__proto__") {
             let mut write = self.0.borrow_mut(mc);
             write.proto_link = Some(value);
+            write.had_proto_entry = true;
         }
     }
 
@@ -752,8 +772,29 @@ impl<'gc> Object<'gc> {
         self.0.borrow().resolve_sticky
     }
 
+    /// Gives a display object its internal prototype link.
+    pub fn set_proto_link(self, mc: &Mutation<'gc>, proto: Value<'gc>) {
+        self.0.borrow_mut(mc).proto_link = Some(proto);
+    }
+
     pub fn proto_link(self) -> Option<Value<'gc>> {
         self.0.borrow().proto_link
+    }
+
+    pub fn had_proto_entry(self) -> bool {
+        self.0.borrow().had_proto_entry
+    }
+
+    /// A clip's heal: `__proto__` = `proto` as a store would make it, in place. A data entry
+    /// takes the value; an accessor entry keeps its functions (its setter isn't called).
+    pub fn reset_proto_in_place(self, mc: &Mutation<'gc>, proto: Value<'gc>) {
+        let mut write = self.0.borrow_mut(mc);
+        if let Some(p) = write.properties.get_mut(WStr::from_units(b"__proto__"), true)
+            && !p.is_virtual()
+        {
+            p.set_data(proto);
+        }
+        write.proto_link = Some(proto);
     }
 
     pub fn slot_layout(self) -> crate::avm1::property_map::SlotLayout {
@@ -830,10 +871,14 @@ impl<'gc> Object<'gc> {
     }
 
     /// The next object for a member or name lookup. SWF 7+ code follows the internal link,
-    /// with or without an entry; SWF 6 code stops at a missing entry, like
+    /// with or without an entry; SWF 6 code stops at a plain object's missing entry, like
     /// `proto()` (SPEC 5.6, `link_plain`, `link_mixed`: the reading code's version counts).
+    /// A clip lacking its entries isn't stopped below SWF 7: it gets them on the same lookup
+    /// (a fresh `_level0`, a SWF 5 sprite, a SWF 6 clip after a delete), so it follows the link.
     pub fn lookup_proto(self, activation: &mut Activation<'_, 'gc>) -> Value<'gc> {
-        if self.as_super_object().is_some() || activation.swf_version() < 7 {
+        if self.as_super_object().is_some()
+            || (activation.swf_version() < 7 && self.as_display_object_no_super().is_none())
+        {
             return self.proto(activation);
         }
         let read = self.0.borrow();

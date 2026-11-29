@@ -5,6 +5,7 @@ use crate::avm1::ExecutionReason as Avm1ExecutionReason;
 use crate::avm1::globals::AVM_DEPTH_BIAS;
 use crate::avm1::{Activation as Avm1Activation, ActivationIdentifier};
 use crate::avm1::{NativeObject as Avm1NativeObject, Object as Avm1Object};
+use crate::avm1::{Attribute as Avm1Attribute, Value as Avm1Value};
 use crate::avm2::Activation as Avm2Activation;
 use crate::avm2::object::LoaderStream;
 use crate::avm2::script::Script;
@@ -2027,15 +2028,37 @@ impl<'gc> MovieClip<'gc> {
             );
 
             let avm1_custom_constr = self.0.get_registered_avm1_constructor(activation.context);
-            let avm1_prototype = avm1_custom_constr
-                .or_else(|| activation.resolve_class([istr!("MovieClip")]))
-                .and_then(|c| c.prototype(&activation));
+            let avm1_class =
+                avm1_custom_constr.or_else(|| activation.resolve_class([istr!("MovieClip")]));
+            let avm1_prototype = avm1_class.and_then(|c| c.prototype(&activation));
 
+            // The prototype is an internal link; the `constructor` and `__proto__` entries are
+            // copies, added in that order (resolve-research SPEC 5.1, 5.6). SWF 5 sprites start
+            // without them and add them on the first lookup past their own properties.
             let object = Avm1Object::new_with_native(
                 activation.strings(),
-                avm1_prototype,
+                None::<Avm1Value<'gc>>,
                 Avm1NativeObject::MovieClip(self),
             );
+            if let Some(proto) = avm1_prototype {
+                object.set_proto_link(activation.gc(), proto);
+                if self.swf_version() >= 6 {
+                    if let Some(class) = avm1_class {
+                        object.define_value(
+                            activation.gc(),
+                            istr!("constructor"),
+                            class.into(),
+                            Avm1Attribute::DONT_ENUM | Avm1Attribute::DONT_DELETE,
+                        );
+                    }
+                    object.define_value(
+                        activation.gc(),
+                        istr!("__proto__"),
+                        proto,
+                        Avm1Attribute::DONT_ENUM | Avm1Attribute::DONT_DELETE,
+                    );
+                }
+            }
             let write = Gc::write(activation.gc(), self.0);
             unlock!(write, MovieClipData, object1).set(Some(object));
 
