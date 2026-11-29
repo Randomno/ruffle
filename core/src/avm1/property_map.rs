@@ -15,7 +15,8 @@ type FnvIndexMap<K, V> = IndexMap<K, V, FnvBuildHasher>;
 /// Flash Player's slot layout for a property table (resolve-research SPEC 5.2), kept next to
 /// the map without storing real holes: a new property is appended, a delete leaves a hole,
 /// and appending to a full table drops the holes, then doubles `cap` while live entries fill
-/// 75% or more. Only the `_level0` first-miss quirk reads it.
+/// 75% or more. Only the `_level0` first-miss quirk reads it, through a noted slot
+/// ([`PropertyMap::note_resolve_slot`]).
 #[derive(Clone, Copy, Debug, Collect)]
 #[collect(require_static)]
 pub struct SlotLayout {
@@ -26,6 +27,34 @@ pub struct SlotLayout {
     pub rebuilds: u32,
     /// The slot `__resolve` sits in.
     pub resolve_slot: Option<u32>,
+}
+
+/// A slot noted by [`PropertyMap::note_resolve_slot`], with the array it was noted in.
+#[derive(Clone, Copy, Debug)]
+pub struct SlotRef {
+    slot: u32,
+    cap: u32,
+    rebuilds: u32,
+}
+
+/// What a noted slot holds when it's read again.
+pub enum SlotNow<T> {
+    /// The array wasn't rebuilt: the slot holds what it held.
+    Same,
+    /// The array was rebuilt in place: whichever entry moved into the slot, if any.
+    Moved(Option<T>),
+    /// The rebuild moved the entries to a bigger array; the noted slot is in the old one.
+    Replaced,
+}
+
+impl<T> SlotNow<T> {
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> SlotNow<U> {
+        match self {
+            Self::Same => SlotNow::Same,
+            Self::Moved(v) => SlotNow::Moved(v.map(f)),
+            Self::Replaced => SlotNow::Replaced,
+        }
+    }
 }
 
 impl Default for SlotLayout {
@@ -84,6 +113,32 @@ impl<'gc, V> PropertyMap<'gc, V> {
 
     pub fn layout_mut(&mut self) -> &mut SlotLayout {
         &mut self.1
+    }
+
+    /// Notes the slot `__resolve` sits in, to read it again later with [`Self::read_slot`].
+    pub fn note_resolve_slot(&self) -> Option<SlotRef> {
+        let layout = self.1;
+        layout.resolve_slot.map(|slot| SlotRef {
+            slot,
+            cap: layout.cap,
+            rebuilds: layout.rebuilds,
+        })
+    }
+
+    /// What a noted slot holds now. Only appends may happen in between: a delete would leave
+    /// a hole that the map doesn't keep.
+    pub fn read_slot(&self, noted: SlotRef) -> SlotNow<&V> {
+        let layout = self.1;
+        if layout.rebuilds == noted.rebuilds {
+            SlotNow::Same
+        } else if layout.cap != noted.cap {
+            // `cap` only grows, so a new `cap` means a new array.
+            SlotNow::Replaced
+        } else {
+            // Rebuilt in place: no holes since, so each slot is its index in the map, and a
+            // slot past the end holds nothing.
+            SlotNow::Moved(self.0.get_index(noted.slot as usize).map(|(_, v)| v))
+        }
     }
 
     /// Returns the number of stored properties.

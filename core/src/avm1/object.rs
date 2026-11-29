@@ -22,6 +22,7 @@ use crate::avm1::globals::transform::TransformObject;
 use crate::avm1::globals::xml::Xml;
 use crate::avm1::globals::xml_socket::XmlSocket;
 use crate::avm1::object::super_object::SuperObject;
+use crate::avm1::property_map::{SlotNow, SlotRef};
 use crate::avm1::xml::XmlNode;
 use crate::avm1::{Activation, Attribute, Error, Value};
 use crate::bitmap::bitmap_data::BitmapData;
@@ -466,6 +467,7 @@ pub fn search_prototype<'gc>(
 ) -> Result<Option<(Value<'gc>, u8)>, Error<'gc>> {
     let mut depth = 0;
     let orig_proto = proto;
+    let mut noted = None;
 
     while let Value::Object(p) = proto {
         if depth == 255 {
@@ -494,6 +496,7 @@ pub fn search_prototype<'gc>(
 
         if depth == 0 && call_resolve_fn {
             // The lookup goes past the object's own properties.
+            noted = note_resolve_slot(p);
             lookup_past_own(p, activation);
         }
 
@@ -502,7 +505,7 @@ pub fn search_prototype<'gc>(
     }
 
     if call_resolve_fn {
-        match find_resolver(orig_proto, activation)? {
+        match resolver_after_past_own(orig_proto, noted, activation)? {
             Resolver::Function(resolve) => {
                 let result =
                     resolve.call(istr!("__resolve"), activation, this.into(), &[name.into()])?;
@@ -529,6 +532,39 @@ pub enum Resolver<'gc> {
     Stop,
     /// No resolver: the lookup goes on (to the next scope).
     None,
+}
+
+/// Before a lookup goes past `obj`'s own properties, notes the slot a sticky `obj`'s own
+/// `__resolve` sits in. Flash seems to read that slot again afterwards instead of searching.
+/// Nothing usually moves in between, but a clip's deferred entries can rebuild the array
+/// (SPEC 5.3): see [`resolver_after_past_own`].
+pub fn note_resolve_slot<'gc>(obj: Object<'gc>) -> Option<(Object<'gc>, SlotRef)> {
+    if !obj.is_resolve_sticky() {
+        return None;
+    }
+    obj.note_resolve_slot().map(|slot| (obj, slot))
+}
+
+/// The resolver for `x` after a lookup went past `x`'s own properties, with the slot
+/// [`note_resolve_slot`] noted before that.
+pub fn resolver_after_past_own<'gc>(
+    x: Value<'gc>,
+    noted: Option<(Object<'gc>, SlotRef)>,
+    activation: &mut Activation<'_, 'gc>,
+) -> Result<Resolver<'gc>, Error<'gc>> {
+    if let Some((obj, slot)) = noted {
+        match obj.read_slot(slot) {
+            // Still `__resolve`, read as usual.
+            SlotNow::Same => {}
+            // Whatever moved there, read with the sticky rules: the new `__proto__` stops
+            // the lookup, and nothing (past the end) means no resolver.
+            SlotNow::Moved(v) => return Ok(sticky_resolver(v.unwrap_or(Value::Undefined))),
+            // The slot is in the array the rebuild left behind. FP 27+ finds no resolver
+            // there, so the lookup goes on (FP 8 to 26 differ, SPEC 5.5).
+            SlotNow::Replaced => return Ok(Resolver::None),
+        }
+    }
+    find_resolver(x, activation)
 }
 
 fn sticky_resolver<'gc>(v: Value<'gc>) -> Resolver<'gc> {
@@ -620,7 +656,8 @@ fn movie_clip_prototype<'gc>(activation: &mut Activation<'_, 'gc>) -> Option<Val
 
 /// A lookup on `obj` goes past its own properties (a miss, or a hit up the chain). A clip that
 /// lacks `constructor`/`__proto__` adds them here below SWF 7; at SWF 7+ only `_level0`'s
-/// first setup happens here, once (SPEC 5.1, 5.6).
+/// first setup happens here, once (SPEC 5.1, 5.6). The inserts can rebuild the array under a
+/// slot that [`note_resolve_slot`] noted (SPEC 5.3).
 pub fn lookup_past_own<'gc>(obj: Object<'gc>, activation: &mut Activation<'_, 'gc>) {
     let Some(dobj) = obj.as_display_object_no_super() else {
         return;

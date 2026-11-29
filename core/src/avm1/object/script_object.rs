@@ -3,7 +3,7 @@ use crate::avm1::error::Error;
 use crate::avm1::function::{ExecutionName, ExecutionReason, FunctionObject};
 use crate::avm1::object::{NativeObject, stage_object};
 use crate::avm1::property::{Attribute, Property};
-use crate::avm1::property_map::{Entry, PropertyMap};
+use crate::avm1::property_map::{Entry, PropertyMap, SlotNow, SlotRef};
 use crate::avm1::{ObjectPtr, Value};
 use crate::context::UpdateContext;
 use crate::display_object::{DisplayObject, TDisplayObject as _};
@@ -108,7 +108,9 @@ struct ObjectData<'gc> {
     had_proto_entry: bool,
     /// Set when an object is stored to this object's own `__resolve`, never cleared (SPEC 2).
     /// It picks FP 7's resolver rules, which every object followed there, so in Flash it is
-    /// probably a fast-path bit rather than a designed mode.
+    /// probably a fast-path bit rather than a designed mode. That fast path also notes the
+    /// `__resolve` slot before going past the own properties and reads it again afterwards,
+    /// which is where the stale read comes from (SPEC 5.3, [`super::note_resolve_slot`]).
     resolve_sticky: bool,
     /// `_level0` at SWF 7+: `constructor`/`__proto__` are added on the first lookup that
     /// goes past its own properties, once (SPEC 5.1).
@@ -842,6 +844,20 @@ impl<'gc> Object<'gc> {
 
     pub fn set_slot_layout(self, mc: &Mutation<'gc>, layout: crate::avm1::property_map::SlotLayout) {
         *self.0.borrow_mut(mc).properties.layout_mut() = layout;
+    }
+
+    /// Notes the slot this object's own `__resolve` sits in (SPEC 5.3).
+    pub fn note_resolve_slot(self) -> Option<SlotRef> {
+        self.0.borrow().properties.note_resolve_slot()
+    }
+
+    /// What a slot noted by [`Self::note_resolve_slot`] holds now.
+    pub fn read_slot(self, noted: SlotRef) -> SlotNow<Value<'gc>> {
+        self.0
+            .borrow()
+            .properties
+            .read_slot(noted)
+            .map(|p| p.data())
     }
 
     /// Set the attributes of a given property.
