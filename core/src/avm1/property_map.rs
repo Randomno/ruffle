@@ -12,14 +12,78 @@ use std::hash::{Hash, Hasher};
 
 type FnvIndexMap<K, V> = IndexMap<K, V, FnvBuildHasher>;
 
+/// Flash Player's slot layout for a property table (resolve-research SPEC 5.2), kept next to
+/// the map without storing real holes: a new property is appended, a delete leaves a hole,
+/// and appending to a full table drops the holes, then doubles `cap` while live entries fill
+/// 75% or more. Only the `_level0` first-miss quirk reads it.
+#[derive(Clone, Copy, Debug, Collect)]
+#[collect(require_static)]
+pub struct SlotLayout {
+    /// Live entries plus holes.
+    pub slots_used: u32,
+    pub cap: u32,
+    /// Bumped on every rebuild.
+    pub rebuilds: u32,
+    /// The slot `__resolve` sits in.
+    pub resolve_slot: Option<u32>,
+}
+
+impl Default for SlotLayout {
+    fn default() -> Self {
+        Self {
+            slots_used: 0,
+            cap: 4,
+            rebuilds: 0,
+            resolve_slot: None,
+        }
+    }
+}
+
 /// A map from property names to values.
 #[derive(Default, Clone, Debug, Collect)]
 #[collect(no_drop)]
-pub struct PropertyMap<'gc, V>(FnvIndexMap<PropertyName<'gc>, V>);
+pub struct PropertyMap<'gc, V>(FnvIndexMap<PropertyName<'gc>, V>, SlotLayout);
+
+fn is_resolve_name(key: &WStr, case_sensitive: bool) -> bool {
+    let resolve = WStr::from_units(b"__resolve");
+    if case_sensitive {
+        key == resolve
+    } else {
+        key.eq_ignore_case(resolve)
+    }
+}
+
+/// Appends one slot, rebuilding first if the table is full. `live` is the number of live
+/// entries before the append; `index_of_resolve` finds `__resolve`'s position among them.
+fn layout_append(
+    layout: &mut SlotLayout,
+    live: usize,
+    index_of_resolve: impl FnOnce() -> Option<usize>,
+) -> u32 {
+    if layout.slots_used >= layout.cap {
+        // Rebuild: holes dropped, so each live entry's slot is its index in the map.
+        layout.slots_used = live as u32;
+        while layout.slots_used * 4 >= layout.cap * 3 {
+            layout.cap *= 2;
+        }
+        layout.rebuilds = layout.rebuilds.wrapping_add(1);
+        layout.resolve_slot = index_of_resolve().map(|i| i as u32);
+    }
+    layout.slots_used += 1;
+    layout.slots_used - 1
+}
 
 impl<'gc, V> PropertyMap<'gc, V> {
     pub fn new() -> Self {
-        Self(FnvIndexMap::default())
+        Self(FnvIndexMap::default(), SlotLayout::default())
+    }
+
+    pub fn layout(&self) -> SlotLayout {
+        self.1
+    }
+
+    pub fn layout_mut(&mut self) -> &mut SlotLayout {
+        &mut self.1
     }
 
     /// Returns the number of stored properties.
@@ -40,22 +104,30 @@ impl<'gc, V> PropertyMap<'gc, V> {
             match self.0.get_index_of(&CaseSensitive(key.as_ref())) {
                 Some(index) => Entry::Occupied(OccupiedEntry {
                     map: &mut self.0,
+                    layout: &mut self.1,
                     index,
+                    case_sensitive,
                 }),
                 None => Entry::Vacant(VacantEntry {
                     map: &mut self.0,
+                    layout: &mut self.1,
                     key,
+                    case_sensitive,
                 }),
             }
         } else {
             match self.0.get_index_of(&CaseInsensitive(key.as_ref())) {
                 Some(index) => Entry::Occupied(OccupiedEntry {
                     map: &mut self.0,
+                    layout: &mut self.1,
                     index,
+                    case_sensitive,
                 }),
                 None => Entry::Vacant(VacantEntry {
                     map: &mut self.0,
+                    layout: &mut self.1,
                     key,
+                    case_sensitive,
                 }),
             }
         }
@@ -105,6 +177,10 @@ impl<'gc, V> PropertyMap<'gc, V> {
     }
 
     pub fn remove<T: AsRef<WStr>>(&mut self, key: T, case_sensitive: bool) -> Option<V> {
+        // The slot stays as a hole.
+        if is_resolve_name(key.as_ref(), case_sensitive) && self.contains_key(key.as_ref(), case_sensitive) {
+            self.1.resolve_slot = None;
+        }
         // Note that we must use shift_remove to maintain order in case this object is enumerated.
         if case_sensitive {
             self.0.shift_remove(&CaseSensitive(key.as_ref()))
@@ -121,12 +197,18 @@ pub enum Entry<'gc, 'a, V> {
 
 pub struct OccupiedEntry<'gc, 'a, V> {
     map: &'a mut FnvIndexMap<PropertyName<'gc>, V>,
+    layout: &'a mut SlotLayout,
     index: usize,
+    case_sensitive: bool,
 }
 
 impl<'gc, V> OccupiedEntry<'gc, '_, V> {
     pub fn remove_entry(&mut self) -> (AvmString<'gc>, V) {
         let (k, v) = self.map.shift_remove_index(self.index).unwrap();
+        // The slot stays as a hole.
+        if is_resolve_name(k.0.as_ref(), self.case_sensitive) {
+            self.layout.resolve_slot = None;
+        }
         (k.0, v)
     }
 
@@ -145,11 +227,21 @@ impl<'gc, V> OccupiedEntry<'gc, '_, V> {
 
 pub struct VacantEntry<'gc, 'a, V> {
     map: &'a mut FnvIndexMap<PropertyName<'gc>, V>,
+    layout: &'a mut SlotLayout,
     key: AvmString<'gc>,
+    case_sensitive: bool,
 }
 
 impl<V> VacantEntry<'_, '_, V> {
     pub fn insert(self, value: V) {
+        let map = &*self.map;
+        let cs = self.case_sensitive;
+        let slot = layout_append(self.layout, map.len(), || {
+            map.keys().position(|k| is_resolve_name(k.0.as_ref(), cs))
+        });
+        if is_resolve_name(self.key.as_ref(), cs) {
+            self.layout.resolve_slot = Some(slot);
+        }
         self.map.insert(PropertyName(self.key), value);
     }
 }

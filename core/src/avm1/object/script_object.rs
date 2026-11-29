@@ -676,6 +676,14 @@ impl<'gc> Object<'gc> {
         );
     }
 
+    pub fn slot_layout(self) -> crate::avm1::property_map::SlotLayout {
+        self.0.borrow().properties.layout()
+    }
+
+    pub fn set_slot_layout(self, mc: &Mutation<'gc>, layout: crate::avm1::property_map::SlotLayout) {
+        *self.0.borrow_mut(mc).properties.layout_mut() = layout;
+    }
+
     /// Set the attributes of a given property.
     ///
     /// Leaving `name` unspecified allows setting all properties on a given
