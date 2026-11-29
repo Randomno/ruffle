@@ -496,35 +496,51 @@ pub fn search_prototype<'gc>(
         depth += 1;
     }
 
-    if call_resolve_fn && let Some(resolve) = find_resolve_method(orig_proto, activation)? {
-        let result = resolve.call(istr!("__resolve"), activation, this.into(), &[name.into()])?;
-        return Ok(Some((result, 0)));
+    if call_resolve_fn {
+        match find_resolver(orig_proto, activation)? {
+            Resolver::Function(resolve) => {
+                let result =
+                    resolve.call(istr!("__resolve"), activation, this.into(), &[name.into()])?;
+                return Ok(Some((result, 0)));
+            }
+            Resolver::Stop => return Ok(Some((Value::Undefined, 0))),
+            Resolver::None => {}
+        }
     }
 
     Ok(None)
 }
 
-/// Finds the appropriate `__resolve` method for an object, searching its hierarchy too.
-pub fn find_resolve_method<'gc>(
-    mut proto: Value<'gc>,
-    activation: &mut Activation<'_, 'gc>,
-) -> Result<Option<Object<'gc>>, Error<'gc>> {
-    let mut depth = 0;
+/// What a scope's or object's `__resolve` lookup gives (resolve-research SPEC 2).
+pub enum Resolver<'gc> {
+    Function(Object<'gc>),
+    /// Ends the lookup with `undefined`.
+    Stop,
+    /// No resolver: the lookup goes on (to the next scope).
+    None,
+}
 
-    while let Value::Object(p) = proto {
+/// The resolver for `x` (SPEC 2): the first own `__resolve` entry up the chain that counts.
+pub fn find_resolver<'gc>(
+    mut y: Value<'gc>,
+    activation: &mut Activation<'_, 'gc>,
+) -> Result<Resolver<'gc>, Error<'gc>> {
+    let mut depth = 0;
+    while let Value::Object(p) = y {
         if depth == 255 {
             return Err(Error::PrototypeRecursionLimit);
         }
-
-        let resolve = p.get_local_stored(istr!("__resolve"), activation);
-        // FP completely skips over primitives (but not over non-function objects).
-        if let Some(Value::Object(value)) = resolve {
-            return Ok(Some(value));
+        if let Some(v) = p.get_local_stored(istr!("__resolve"), activation) {
+            match v {
+                Value::Object(o) if o.as_function().is_some() => return Ok(Resolver::Function(o)),
+                Value::Object(o) if o.as_display_object_no_super().is_none() => {
+                    return Ok(Resolver::Stop);
+                }
+                _ => {} // primitives, null, undefined and clips are passed over
+            }
         }
-
-        proto = p.lookup_proto(activation);
+        y = p.lookup_proto(activation);
         depth += 1;
     }
-
-    Ok(None)
+    Ok(Resolver::None)
 }

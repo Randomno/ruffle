@@ -4,6 +4,8 @@ use crate::avm1::activation::Activation;
 use crate::avm1::callable_value::CallableValue;
 use crate::avm1::error::Error;
 use crate::avm1::object::stage_object::resolve_path_property;
+use crate::avm1::object::{Resolver, find_resolver};
+use ruffle_macros::istr;
 use crate::avm1::property::Attribute;
 use crate::avm1::{Object, Value};
 use crate::display_object::TDisplayObject;
@@ -141,12 +143,28 @@ impl<'gc> Scope<'gc> {
                 _ => Some(scope.values),
             };
 
-            if let Some(values) = values
-                && values.has_property(activation, name)
-            {
-                return values
-                    .get(name, activation)
-                    .map(|v| CallableValue::Callable(values, v));
+            if let Some(values) = values {
+                if values.has_property(activation, name) {
+                    return values
+                        .get(name, activation)
+                        .map(|v| CallableValue::Callable(values, v));
+                }
+
+                // A miss on this scope: its `__resolve` is asked before the next scope
+                // (resolve-research SPEC 1, 2).
+                match find_resolver(values.into(), activation)? {
+                    Resolver::Function(resolve) => {
+                        let v = resolve.call(
+                            istr!("__resolve"),
+                            activation,
+                            values.into(),
+                            &[name.into()],
+                        )?;
+                        return Ok(CallableValue::Callable(values, v));
+                    }
+                    Resolver::Stop => return Ok(CallableValue::UnCallable(Value::Undefined)),
+                    Resolver::None => {}
+                }
             }
 
             let Some(parent) = scope.parent else { break };
