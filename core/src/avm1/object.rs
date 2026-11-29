@@ -619,7 +619,8 @@ fn movie_clip_prototype<'gc>(activation: &mut Activation<'_, 'gc>) -> Option<Val
 }
 
 /// A lookup on `obj` goes past its own properties (a miss, or a hit up the chain). A clip that
-/// lacks `constructor`/`__proto__` adds them here below SWF 7 (SPEC 5.6).
+/// lacks `constructor`/`__proto__` adds them here below SWF 7; at SWF 7+ only `_level0`'s
+/// first setup happens here, once (SPEC 5.1, 5.6).
 pub fn lookup_past_own<'gc>(obj: Object<'gc>, activation: &mut Activation<'_, 'gc>) {
     let Some(dobj) = obj.as_display_object_no_super() else {
         return;
@@ -640,8 +641,23 @@ pub fn lookup_past_own<'gc>(obj: Object<'gc>, activation: &mut Activation<'_, 'g
     if obj.proto_link().is_none() || obj.has_own_property(activation, istr!("__proto__")) {
         return;
     }
-    if dobj.swf_version() < 7 {
+    if deferred_setup_applies(dobj, obj) && add_missing_entries(obj, activation) {
+        obj.set_root_setup_pending(activation.gc(), false);
+    }
+}
+
+/// Whether a clip lacking its entries adds them on a lookup now: below SWF 7 always, at SWF 7+
+/// only for `_level0`'s first setup.
+pub(crate) fn deferred_setup_applies<'gc>(dobj: DisplayObject<'gc>, obj: Object<'gc>) -> bool {
+    dobj.swf_version() < 7 || obj.root_setup_pending()
+}
+
+/// Between frame 1 and frame 2 a fresh `_level0` gets its entries, without asking any
+/// resolver (SPEC 5.4).
+pub fn finish_root_setup<'gc>(obj: Object<'gc>, activation: &mut Activation<'_, 'gc>) {
+    if obj.root_setup_pending() && obj.is_fresh_root() {
         add_missing_entries(obj, activation);
+        obj.set_root_setup_pending(activation.gc(), false);
     }
 }
 

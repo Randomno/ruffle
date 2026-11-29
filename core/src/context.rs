@@ -426,14 +426,17 @@ impl<'gc> UpdateContext<'gc> {
 
         // Set flashvars and the version parameters (AVM1 only)
         if let Some(flashvars) = root.object1() {
-            for (key, value) in self.root_swf.parameters().iter() {
-                flashvars.define_value(
-                    self.gc(),
-                    AvmString::new_utf8(self.gc(), key),
-                    AvmString::new_utf8(self.gc(), value).into(),
-                    Attribute::empty(),
-                );
-            }
+            // resolve-research SPEC 5.1, 5.4: a fresh `_level0` lacks `constructor` and
+            // `__proto__` (the chain goes through the internal link) and starts as
+            // `[$version, hole]`, with `cap` 4. The FlashVars are then appended in order, with
+            // the usual rebuilds (`root_flashvars_probe`, `quirk_sizes_flashvars1`/`3`).
+            flashvars.defer_clip_entries(self.gc());
+            debug_assert_eq!(flashvars.own_entry_count(), 0);
+            let mut layout = flashvars.slot_layout();
+            layout.slots_used = 0;
+            layout.cap = 4;
+            layout.resolve_slot = None;
+            flashvars.set_slot_layout(self.gc(), layout);
 
             let version_string = self.system.get_version_string(self.player_version);
             flashvars.define_value(
@@ -442,6 +445,23 @@ impl<'gc> UpdateContext<'gc> {
                 AvmString::new_utf8(self.gc(), version_string).into(),
                 Attribute::empty(),
             );
+            // The hole after `$version`.
+            let mut layout = flashvars.slot_layout();
+            layout.slots_used += 1;
+            flashvars.set_slot_layout(self.gc(), layout);
+
+            for (key, value) in self.root_swf.parameters().iter() {
+                flashvars.define_value(
+                    self.gc(),
+                    AvmString::new_utf8(self.gc(), key),
+                    AvmString::new_utf8(self.gc(), value).into(),
+                    Attribute::empty(),
+                );
+            }
+            // Pending until the first lookup past its own properties or the end of frame 1;
+            // below SWF 7 lookups add missing entries at any time anyway.
+            flashvars.set_root_setup_pending(self.gc(), true);
+            flashvars.set_fresh_root(self.gc(), true);
         }
 
         self.stage.replace_at_depth(self, root, 0);

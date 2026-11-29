@@ -1432,6 +1432,11 @@ impl<'gc> EditText<'gc> {
 
                     // If this text field was just created, we immediately propagate the text to the variable (or vice versa).
                     if set_initial_value {
+                        // Reading the variable is a lookup past the object's own properties,
+                        // so `_level0` gets its deferred entries here (resolve-research SPEC 5.1).
+                        if !object.has_own_property(activation, property) {
+                            crate::avm1::lookup_past_own(object, activation);
+                        }
                         // If the property exists on the object, we overwrite the text with the property's value.
                         if object.has_property(activation, property) {
                             let value = object.get(property, activation).unwrap();

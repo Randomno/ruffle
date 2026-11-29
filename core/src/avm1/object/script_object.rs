@@ -110,6 +110,12 @@ struct ObjectData<'gc> {
     /// It picks FP 7's resolver rules, which every object followed there, so in Flash it is
     /// probably a fast-path bit rather than a designed mode.
     resolve_sticky: bool,
+    /// `_level0` at SWF 7+: `constructor`/`__proto__` are added on the first lookup that
+    /// goes past its own properties, once (SPEC 5.1).
+    root_setup_pending: bool,
+    /// A fresh `_level0` (not one a new movie replaced): it also gets its entries after
+    /// frame 1 (SPEC 5.4).
+    fresh_root: bool,
 }
 
 impl fmt::Debug for Object<'_> {
@@ -152,6 +158,8 @@ impl<'gc> Object<'gc> {
                 proto_link: None,
                 had_proto_entry: false,
                 resolve_sticky: false,
+                root_setup_pending: false,
+                fresh_root: false,
             }),
         ));
         if let Some(proto) = proto {
@@ -177,6 +185,8 @@ impl<'gc> Object<'gc> {
                 proto_link: None,
                 had_proto_entry: false,
                 resolve_sticky: false,
+                root_setup_pending: false,
+                fresh_root: false,
             }),
         ))
     }
@@ -343,9 +353,10 @@ impl<'gc> Object<'gc> {
             && let Some(dobj) = self.as_display_object_no_super()
             && self.proto_link().is_some()
             && !self.has_own_property(activation, name)
-            && dobj.swf_version() < 7
+            && crate::avm1::object::deferred_setup_applies(dobj, self)
         {
             crate::avm1::object::add_missing_entries(self, activation);
+            self.set_root_setup_pending(activation.gc(), false);
         }
 
         // A read-only `__resolve` rejects the store, and the flag isn't set (SPEC 2).
@@ -768,6 +779,18 @@ impl<'gc> Object<'gc> {
         }
     }
 
+    /// Removes the `constructor` and `__proto__` entries (the internal link stays).
+    pub fn defer_clip_entries(self, mc: &Mutation<'gc>) {
+        let mut write = self.0.borrow_mut(mc);
+        write.had_proto_entry = false;
+        write.properties.remove(WStr::from_units(b"constructor"), true);
+        write.properties.remove(WStr::from_units(b"__proto__"), true);
+    }
+
+    pub fn own_entry_count(self) -> usize {
+        self.0.borrow().properties.len()
+    }
+
     pub fn is_resolve_sticky(self) -> bool {
         self.0.borrow().resolve_sticky
     }
@@ -795,6 +818,22 @@ impl<'gc> Object<'gc> {
             p.set_data(proto);
         }
         write.proto_link = Some(proto);
+    }
+
+    pub fn set_root_setup_pending(self, mc: &Mutation<'gc>, pending: bool) {
+        self.0.borrow_mut(mc).root_setup_pending = pending;
+    }
+
+    pub fn set_fresh_root(self, mc: &Mutation<'gc>, fresh: bool) {
+        self.0.borrow_mut(mc).fresh_root = fresh;
+    }
+
+    pub fn is_fresh_root(self) -> bool {
+        self.0.borrow().fresh_root
+    }
+
+    pub fn root_setup_pending(self) -> bool {
+        self.0.borrow().root_setup_pending
     }
 
     pub fn slot_layout(self) -> crate::avm1::property_map::SlotLayout {

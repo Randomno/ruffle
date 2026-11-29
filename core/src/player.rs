@@ -2030,6 +2030,21 @@ impl Player {
         }
 
         self.update(|context| {
+            // resolve-research SPEC 5.4: after frame 1, a fresh `_level0` gets its
+            // `constructor`/`__proto__` entries.
+            if let Some(root) = context.stage.root_clip()
+                && let Some(obj) = root.object1()
+                && obj.root_setup_pending()
+                && root.as_movie_clip().is_some_and(|mc| mc.current_frame() >= 1)
+            {
+                let mut activation = crate::avm1::Activation::from_nothing(
+                    context,
+                    crate::avm1::ActivationIdentifier::root("[Root setup]"),
+                    root,
+                );
+                crate::avm1::finish_root_setup(obj, &mut activation);
+            }
+
             // TODO: Is this order correct?
             run_all_phases_avm2(context);
             Avm1::run_frame(context);
