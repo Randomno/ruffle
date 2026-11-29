@@ -1,0 +1,42 @@
+// _root.onLoad comes after a frame queued by a goto in frame 1, and after the
+// load handlers of clips that frame attaches or duplicates.
+Swf(
+    version: 8,
+    tags: [
+        FileAttributes(),
+        SetBackgroundColor("#FFFFFF"),
+        DefineSprite(id: 1, tags: [ShowFrame]),
+        ExportAssets([(character: 1, name: "sym")]),
+
+        // Frame 1
+        PlaceObject2(
+            depth: 1,
+            character: 1,
+            name: "c",
+            clip_actions: [
+                (events: [Load], actions: Rascal(r#"trace("onClipEvent(load) on " + this._name);"#)),
+            ],
+        ),
+        DoAction(Rascal(r#"
+trace("frame 1: script starts");
+_root.onLoad = function () { trace("_root.onLoad"); };
+_root.onEnterFrame = function () { delete _root.onEnterFrame; trace("onEnterFrame, first call"); };
+C = function () {};
+C.prototype.onLoad = function () { trace("C's onLoad on " + this._name); };
+Object.registerClass("sym", C);
+gotoAndStop(2);
+trace("frame 1: script ends, after gotoAndStop(2)");
+"#)),
+        ShowFrame,
+
+        // Frame 2
+        DoAction(Rascal(r#"
+trace("frame 2 (queued by the goto): script starts");
+attachMovie("sym", "m", 5);
+c.duplicateMovieClip("c2", 6);
+trace("frame 2: script ends");
+stop();
+"#)),
+        ShowFrame,
+    ],
+)

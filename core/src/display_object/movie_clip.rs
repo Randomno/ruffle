@@ -457,7 +457,8 @@ impl<'gc> MovieClip<'gc> {
         if !self.movie().is_action_script_3() {
             // Run my load/enterFrame clip event.
             let is_load_frame = !self.0.contains_flag(MovieClipFlags::INITIALIZED);
-            // The initial root movie's load event comes after its first frame's actions,
+            // The initial root movie's load event comes at the end of the first frame,
+            // after all the actions that frame runs (see `Avm1::run_pending_root_load`),
             // so that `_root.onLoad` can be defined there. Movies loaded into a level or
             // a clip later on never get their frame-1 `onLoad` called, and a clip whose
             // content was replaced by `loadMovie` still fires its load event first.
@@ -482,7 +483,7 @@ impl<'gc> MovieClip<'gc> {
             }
 
             if is_initial_root_load_frame {
-                self.event_dispatch(context, ClipEvent::Load);
+                context.avm1.set_pending_root_load(self);
             }
         }
     }

@@ -1,0 +1,30 @@
+// A goto inside _root.onLoad runs its frame right after onLoad, before the
+// first onEnterFrame. Frame 2 never runs.
+Swf(
+    version: 8,
+    tags: [
+        FileAttributes(),
+        SetBackgroundColor("#FFFFFF"),
+
+        // Frame 1
+        DoAction(Rascal(r#"
+trace("frame 1: script starts");
+_root.onLoad = function () {
+    trace("_root.onLoad: before gotoAndStop(3)");
+    gotoAndStop(3);
+    trace("_root.onLoad: after gotoAndStop(3)");
+};
+_root.onEnterFrame = function () { delete _root.onEnterFrame; trace("onEnterFrame, first call"); };
+trace("frame 1: script ends");
+"#)),
+        ShowFrame,
+
+        // Frame 2
+        DoAction(Rascal(r#"trace("frame 2");"#)),
+        ShowFrame,
+
+        // Frame 3
+        DoAction(Rascal(r#"trace("frame 3"); stop();"#)),
+        ShowFrame,
+    ],
+)

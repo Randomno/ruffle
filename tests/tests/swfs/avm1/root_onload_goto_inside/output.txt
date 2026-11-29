@@ -1,0 +1,6 @@
+frame 1: script starts
+frame 1: script ends
+_root.onLoad: before gotoAndStop(3)
+_root.onLoad: after gotoAndStop(3)
+frame 3
+onEnterFrame, first call

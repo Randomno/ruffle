@@ -1,0 +1,5 @@
+frame 1: ends with gotoAndStop(2), leaving two values on the stack
+frame 2, reached by the goto, finds on top of the stack:
+value from frame 1, for frame 2
+_root.onLoad finds on top of the stack:
+undefined

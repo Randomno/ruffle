@@ -2041,6 +2041,8 @@ impl Player {
             for cb in std::mem::take(context.post_frame_callbacks) {
                 (cb.callback)(context, cb.data);
             }
+
+            Avm1::run_pending_root_load(context);
         });
 
         self.needs_render = true;

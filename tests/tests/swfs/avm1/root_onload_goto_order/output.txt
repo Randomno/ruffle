@@ -1,0 +1,10 @@
+onClipEvent(load) on c
+frame 1: script starts
+frame 1: script ends, after gotoAndStop(2)
+frame 2 (queued by the goto): script starts
+frame 2: script ends
+C's onLoad on m
+onClipEvent(load) on c2
+C's onLoad on c2
+_root.onLoad
+onEnterFrame, first call

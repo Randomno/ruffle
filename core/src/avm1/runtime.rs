@@ -10,7 +10,9 @@ use crate::context::UpdateContext;
 use crate::display_object::{
     DisplayObject, MovieClip, TDisplayObject, TDisplayObjectContainer, TInteractiveObject,
 };
+use crate::events::ClipEvent;
 use crate::frame_lifecycle::FramePhase;
+use crate::player::Player;
 use crate::string::{AvmString, StringContext};
 use crate::tag_utils::SwfSlice;
 use gc_arena::{Collect, Gc, Mutation};
@@ -87,6 +89,10 @@ pub struct Avm1<'gc> {
     /// The list of all movie clips in execution order.
     clip_exec_list: Option<MovieClip<'gc>>,
 
+    /// The initial root movie, until its load event has been dispatched at the end
+    /// of its first frame (see `run_pending_root_load`).
+    pending_root_load: Option<MovieClip<'gc>>,
+
     /// If getBounds / getRect is called on a MovieClip with invalid bounds and the
     /// target space is identical to the origin space, but the target is not the
     /// MovieClip itself, the call can return either the default invalid rectangle
@@ -126,6 +132,7 @@ impl<'gc> Avm1<'gc> {
             max_recursion_depth: 255,
             has_mouse_listener: false,
             clip_exec_list: None,
+            pending_root_load: None,
 
             use_new_invalid_bounds_value: false,
             lazy_initialized_prototypes: Vec::new(),
@@ -534,6 +541,27 @@ impl<'gc> Avm1<'gc> {
 
         // Looks like the stack is cleared between frames.
         context.avm1.clear();
+    }
+
+    /// Marks the initial root movie's load event to be dispatched by
+    /// `run_pending_root_load`.
+    pub fn set_pending_root_load(&mut self, root: MovieClip<'gc>) {
+        self.pending_root_load = Some(root);
+    }
+
+    /// Dispatches the initial root movie's load event, if its first frame has run.
+    ///
+    /// Flash Player calls `_root.onLoad` after everything the first frame runs: the
+    /// root's frame actions, those of a frame reached by a goto from them, and the load
+    /// handlers of clips they attached or duplicated. It also doesn't see what those
+    /// actions left on the stack. So the queued actions are run first and the stack is
+    /// cleared before the event is queued.
+    pub fn run_pending_root_load(context: &mut UpdateContext<'gc>) {
+        if let Some(root) = context.avm1.pending_root_load.take() {
+            Player::run_actions(context);
+            context.avm1.clear();
+            root.event_dispatch(context, ClipEvent::Load);
+        }
     }
 
     /// Adds a movie clip to the execution list.

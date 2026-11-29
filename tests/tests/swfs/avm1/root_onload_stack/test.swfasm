@@ -1,0 +1,37 @@
+// _root.onLoad doesn't see what the first frame left on the AVM1 stack.
+// Frame 1 leaves two values and goes to frame 2, which takes the top one;
+// _root.onLoad then finds an empty stack, although one value is left.
+Swf(
+    version: 8,
+    tags: [
+        FileAttributes(),
+        SetBackgroundColor("#FFFFFF"),
+
+        // Frame 1
+        DoAction(Rascal(r#"
+_root.onLoad = function () {
+    trace("_root.onLoad finds on top of the stack:");
+    @PCode {
+        Trace
+    }
+};
+@PCode {
+    Push "value from frame 1, left for later scripts"
+    Push "value from frame 1, for frame 2"
+}
+trace("frame 1: ends with gotoAndStop(2), leaving two values on the stack");
+gotoAndStop(2);
+"#)),
+        ShowFrame,
+
+        // Frame 2
+        DoAction(Rascal(r#"
+trace("frame 2, reached by the goto, finds on top of the stack:");
+@PCode {
+    Trace
+}
+stop();
+"#)),
+        ShowFrame,
+    ],
+)

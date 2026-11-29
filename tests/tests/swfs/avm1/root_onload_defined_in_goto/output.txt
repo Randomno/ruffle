@@ -1,0 +1,5 @@
+frame 1: script starts
+frame 1: script ends, after gotoAndStop(2)
+frame 2 (queued by the goto): defines _root.onLoad
+_root.onLoad
+onEnterFrame, first call
