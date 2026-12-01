@@ -1,0 +1,20 @@
+MovieClip.prototype.transform set to "mine": an inheriting object reads mine, not listed by for..in
+MovieClip.prototype.scrollRect set to "mine": an inheriting object reads mine, not listed by for..in
+MovieClip.prototype.filters set to "mine": an inheriting object reads mine, not listed by for..in
+MovieClip.prototype.blendMode set to "mine": an inheriting object reads mine, not listed by for..in
+MovieClip.prototype.cacheAsBitmap set to "mine": an inheriting object reads mine, not listed by for..in
+MovieClip.prototype.opaqueBackground set to "mine": an inheriting object reads mine, not listed by for..in
+MovieClip.prototype.scale9Grid set to "mine": an inheriting object reads mine, not listed by for..in
+Button.prototype.filters set to "mine": an inheriting object reads mine, listed by for..in
+Button.prototype.blendMode set to "mine": an inheriting object reads mine, listed by for..in
+Button.prototype.cacheAsBitmap set to "mine": an inheriting object reads mine, listed by for..in
+Button.prototype.scale9Grid set to "mine": an inheriting object reads mine, listed by for..in
+TextField.prototype.filters set to "mine": an inheriting object reads mine, listed by for..in
+TextField.prototype.antiAliasType set to "mine": an inheriting object reads mine, listed by for..in
+TextField.prototype.gridFitType set to "mine": an inheriting object reads mine, listed by for..in
+TextField.prototype.sharpness set to "mine": an inheriting object reads mine, listed by for..in
+TextField.prototype.thickness set to "mine": an inheriting object reads mine, listed by for..in
+Button.prototype.filters set again to "second": it reads second
+clip.transform("_y", 130) returns the game's transform method ran with _y 130
+clip.scrollRect reads mine
+delete MovieClip.prototype.scrollRect returns false, then it reads mine

@@ -296,12 +296,16 @@ impl<'gc> Object<'gc> {
             }
         }
 
-        let (property_id, setter) = self
+        let swf_version = activation.swf_version();
+        let (property_id, setter, hidden) = self
             .0
             .borrow()
             .properties
             .get(name, activation.is_case_sensitive())
-            .map_or((0, None), |v| (v.id(), v.setter()));
+            .map_or((0, None, false), |v| {
+                let hidden = !v.allow_swf_version(swf_version);
+                (v.id(), v.setter().filter(|_| !hidden), hidden)
+            });
 
         if let Some(setter) = setter
             && let Some(exec) = setter.as_function()
@@ -324,6 +328,12 @@ impl<'gc> Object<'gc> {
             .properties
             .entry(name, activation.is_case_sensitive())
         {
+            Entry::Occupied(mut entry) if hidden => {
+                // Overwriting a property hidden in this SWF version makes it a plain value.
+                let attributes =
+                    entry.get().attributes() - Attribute::VERSION_MASK - Attribute::READ_ONLY;
+                *entry.get_mut() = Property::new_stored(value, attributes);
+            }
             Entry::Occupied(mut entry) => {
                 entry.get_mut().set_data(value);
             }
