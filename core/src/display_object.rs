@@ -521,7 +521,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.rotation.get()
     }
 
-    fn set_rotation(&self, degrees: Degrees) -> bool {
+    fn set_rotation(&self, degrees: Degrees, flash_table: bool) -> bool {
         self.set_transformed_by_script(true);
         self.cache_scale_rotation();
         let changed = self.rotation.get() != degrees;
@@ -541,6 +541,20 @@ impl<'gc> DisplayObjectBase<'gc> {
         }
 
         let skew = self.skew.get();
+        if flash_table && skew == 0.0 {
+            let (sin, cos) = flash_sin_cos(degrees.into_degrees());
+            let (sx, sy) = (
+                fixed_scale(self.scale_x.get()),
+                fixed_scale(self.scale_y.get()),
+            );
+            let mut matrix = self.matrix.get();
+            matrix.a = from_fixed(fixed_mul(sx, cos));
+            matrix.b = from_fixed(fixed_mul(sx, sin));
+            matrix.c = from_fixed(-fixed_mul(sy, sin));
+            matrix.d = from_fixed(fixed_mul(sy, cos));
+            self.matrix.set(matrix);
+            return changed;
+        }
         let cos_x = f64::cos(degrees.into_radians());
         let sin_x = f64::sin(degrees.into_radians());
         let cos_y = f64::cos(degrees.into_radians() + skew);
@@ -562,7 +576,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.scale_x.get()
     }
 
-    fn set_scale_x(&self, mut value: Percent) -> bool {
+    fn set_scale_x(&self, mut value: Percent, flash_table: bool) -> bool {
         let changed = self.scale_x.get() != value;
         self.set_transformed_by_script(true);
         self.cache_scale_rotation();
@@ -582,11 +596,18 @@ impl<'gc> DisplayObjectBase<'gc> {
             rot = 0.0;
         }
 
-        let cos = f64::cos(rot);
-        let sin = f64::sin(rot);
         let mut matrix = self.matrix.get();
-        matrix.a = (cos * value.unit()) as f32;
-        matrix.b = (sin * value.unit()) as f32;
+        if flash_table {
+            let (sin, cos) = flash_sin_cos(self.rotation.get().into_degrees());
+            let sx = fixed_scale(value);
+            matrix.a = from_fixed(fixed_mul(sx, cos));
+            matrix.b = from_fixed(fixed_mul(sx, sin));
+        } else {
+            let cos = f64::cos(rot);
+            let sin = f64::sin(rot);
+            matrix.a = (cos * value.unit()) as f32;
+            matrix.b = (sin * value.unit()) as f32;
+        }
         self.matrix.set(matrix);
 
         changed
@@ -597,7 +618,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.scale_y.get()
     }
 
-    fn set_scale_y(&self, mut value: Percent) -> bool {
+    fn set_scale_y(&self, mut value: Percent, flash_table: bool) -> bool {
         let changed = self.scale_y.get() != value;
         self.set_transformed_by_script(true);
         self.cache_scale_rotation();
@@ -618,11 +639,18 @@ impl<'gc> DisplayObjectBase<'gc> {
         }
 
         let skew = self.skew.get();
-        let cos = f64::cos(rot + skew);
-        let sin = f64::sin(rot + skew);
         let mut matrix = self.matrix.get();
-        matrix.c = (-sin * value.unit()) as f32;
-        matrix.d = (cos * value.unit()) as f32;
+        if flash_table && skew == 0.0 {
+            let (sin, cos) = flash_sin_cos(self.rotation.get().into_degrees());
+            let sy = fixed_scale(value);
+            matrix.c = from_fixed(-fixed_mul(sy, sin));
+            matrix.d = from_fixed(fixed_mul(sy, cos));
+        } else {
+            let cos = f64::cos(rot + skew);
+            let sin = f64::sin(rot + skew);
+            matrix.c = (-sin * value.unit()) as f32;
+            matrix.d = (cos * value.unit()) as f32;
+        }
         self.matrix.set(matrix);
 
         changed
@@ -1676,7 +1704,7 @@ pub trait TDisplayObject<'gc>:
     /// This invalidates any ancestors cacheAsBitmap automatically.
     #[no_dynamic]
     fn set_rotation(self, radians: Degrees) {
-        if self.base().set_rotation(radians) {
+        if self.base().set_rotation(radians, uses_flash_table(self)) {
             self.set_scale_rotation_cached();
             if let Some(parent) = self.parent() {
                 // Self-transform changes are automatically handled,
@@ -1700,7 +1728,7 @@ pub trait TDisplayObject<'gc>:
     /// This invalidates any ancestors cacheAsBitmap automatically.
     #[no_dynamic]
     fn set_scale_x(self, value: Percent) {
-        if self.base().set_scale_x(value) {
+        if self.base().set_scale_x(value, uses_flash_table(self)) {
             self.set_scale_rotation_cached();
             if let Some(parent) = self.parent() {
                 // Self-transform changes are automatically handled,
@@ -1724,7 +1752,7 @@ pub trait TDisplayObject<'gc>:
     /// This invalidates any ancestors cacheAsBitmap automatically.
     #[no_dynamic]
     fn set_scale_y(self, value: Percent) {
-        if self.base().set_scale_y(value) {
+        if self.base().set_scale_y(value, uses_flash_table(self)) {
             self.set_scale_rotation_cached();
             if let Some(parent) = self.parent() {
                 // Self-transform changes are automatically handled,
@@ -3085,6 +3113,56 @@ bitflags! {
     }
 }
 
+/// Whether `_rotation`, `_xscale` and `_yscale` build the matrix the way Flash Player's AVM1 does
+/// (16.16 fixed point and its sine table). AS3 wasn't measured.
+fn uses_flash_table<'gc>(object: impl TDisplayObject<'gc>) -> bool {
+    !object.movie().is_action_script_3()
+}
+
+/// Flash Player's sine and cosine for an AVM1 rotation, in 16.16 fixed point. Measured with
+/// `localToGlobal` in FP 5, 8 and 32 at every SWF version: the angle is folded into 0 to 90
+/// degrees and read from a table at quarter degrees, interpolated with the fraction in degrees
+/// (0 to 0.25) rather than in table steps, so it gets only a quarter of the way to the next entry.
+fn flash_sin_cos(degrees: f64) -> (i64, i64) {
+    fn sin(degrees: f64) -> i64 {
+        let (mut t, mut sign) = (degrees.rem_euclid(360.0), 1);
+        if t >= 180.0 {
+            t -= 180.0;
+            sign = -1;
+        }
+        if t > 90.0 {
+            t = 180.0 - t;
+        }
+        let k = (t * 4.0).floor();
+        let entry = |k: f64| (k / 4.0).to_radians().sin() * 65536.0;
+        sign * (entry(k) + (t - k / 4.0) * (entry(k + 1.0) - entry(k)) + 0.5).floor() as i64
+    }
+    if !degrees.is_finite() {
+        return (0, 65536);
+    }
+    (sin(degrees), sin(90.0 - degrees))
+}
+
+/// A scale as Flash Player stores it: 16.16 fixed point, cut toward zero (63% is 41287/65536,
+/// -5% is -3276/65536).
+fn fixed_scale(scale: Percent) -> i64 {
+    let unit = scale.unit();
+    if unit.is_finite() {
+        (unit * 65536.0).trunc() as i64
+    } else {
+        0
+    }
+}
+
+/// Two 16.16 fixed-point numbers multiplied, rounded half up.
+fn fixed_mul(a: i64, b: i64) -> i64 {
+    ((i128::from(a) * i128::from(b) + 32768) >> 16) as i64
+}
+
+fn from_fixed(v: i64) -> f32 {
+    (v as f64 / 65536.0) as f32
+}
+
 /// A binding from a property of an AVM1 StageObject to an EditText text field.
 #[derive(Copy, Clone, Collect)]
 #[collect(no_drop)]
@@ -3301,5 +3379,24 @@ impl<'gc> DisplayObjectWeak<'gc> {
             DisplayObjectWeak::LoaderDisplay(ld) => ld.upgrade(mc).map(|ld| ld.into()),
             DisplayObjectWeak::Bitmap(b) => b.upgrade(mc).map(|ld| ld.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod flash_table_tests {
+    use super::*;
+
+    #[test]
+    fn sine_table_matches_flash_player() {
+        // (sin, cos) as FP 32 reports them through localToGlobal (rotation_probe), in 1/65536.
+        assert_eq!(flash_sin_cos(33.0), (35693, 54963));
+        assert_eq!(flash_sin_cos(33.1), (35717, 54830));
+        assert_eq!(flash_sin_cos(33.2), (35741, 54815));
+        assert_eq!(flash_sin_cos(33.25), (35933, 54807));
+        assert_eq!(flash_sin_cos(33.4), (35969, 54665));
+        assert_eq!(flash_sin_cos(33.5), (36172, 54650));
+        assert_eq!(flash_sin_cos(180.0), (0, -65536));
+        assert_eq!(fixed_scale(Percent::from(63.0)), 41287);
+        assert_eq!(fixed_scale(Percent::from(-5.0)), -3276);
     }
 }

@@ -47,6 +47,11 @@ impl Degrees {
     pub fn into_radians(self) -> f64 {
         self.0.to_radians()
     }
+
+    /// The value in degrees.
+    pub fn into_degrees(self) -> f64 {
+        self.0
+    }
 }
 
 impl From<f64> for Degrees {
