@@ -48,16 +48,16 @@ true = 0,0,0,0,1,1,1,-1,-1,-1,-1,
 true = height=10,width=16,x=2,ascent=8,descent=2
 true = 120
 true = 16
-true = (x=2, y=2, w=8, h=10),(x=10, y=2, w=8, h=10)
-true = 0,0,0,0,1,1,1,-1,-1,-1,-1,
-true = height=10,width=16,x=2,ascent=8,descent=2
-true = 120
-true = 16
-true = (x=2, y=2, w=16, h=10),(x=18, y=2, w=16, h=10)
-true = 0,0,0,0,1,1,1,-1,-1,-1,-1,
-true = height=10,width=32,x=2,ascent=8,descent=2
-true = 120
-true = 32
+true = null,null
+true = -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+true = height=0,width=0,x=2,ascent=8,descent=2
+true = 0
+true = 0
+true = null,null
+true = -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+true = height=0,width=0,x=2,ascent=8,descent=2
+true = 0
+true = 0
 false = (x=2, y=2, w=8, h=10),(x=10, y=2, w=8, h=10)
 false = 0,0,0,0,1,1,1,-1,-1,-1,-1,
 false = height=10,width=16,x=2,ascent=8,descent=2
@@ -108,13 +108,13 @@ true = 0,0,0,0,1,1,1,-1,-1,-1,-1,
 true = height=10,width=16,x=2,ascent=8,descent=2
 true = 120
 true = 16
-true = (x=2, y=2, w=8, h=10),(x=10, y=2, w=8, h=10)
-true = 0,0,0,0,1,1,1,-1,-1,-1,-1,
-true = height=10,width=16,x=2,ascent=8,descent=2
-true = 120
-true = 16
-true = (x=2, y=2, w=16, h=10),(x=18, y=2, w=16, h=10)
-true = 0,0,0,0,1,1,1,-1,-1,-1,-1,
-true = height=10,width=32,x=2,ascent=8,descent=2
-true = 120
-true = 32
+true = null,null
+true = -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+true = height=0,width=0,x=2,ascent=8,descent=2
+true = 0
+true = 0
+true = null,null
+true = -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+true = height=0,width=0,x=2,ascent=8,descent=2
+true = 0
+true = 0

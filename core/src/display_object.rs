@@ -520,39 +520,22 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.rotation.get()
     }
 
+    /// Sets the rotation, reduced to [-180, 180]. The matrix is built from the angle as given.
     fn set_rotation(&self, degrees: Degrees) -> bool {
         self.set_transformed_by_script(true);
         self.cache_scale_rotation();
-        let changed = self.rotation.get() != degrees;
-        self.rotation.set(degrees);
-
-        // FIXME - this isn't quite correct. In Flash player,
-        // trying to set rotation to NaN does nothing if the current
-        // matrix 'b' and 'd' terms are both zero. However, if one
-        // of those terms is non-zero, then the entire matrix gets
-        // modified in a way that depends on its starting values.
-        // I haven't been able to figure out how to reproduce those
-        // values, so for now, we never modify the matrix if the
-        // rotation is NaN. Hopefully, there are no SWFs depending
-        // on the weird behavior when b or d is non-zero.
-        if degrees.into_radians().is_nan() {
-            return changed;
+        let degrees = f64::from(degrees);
+        let mut reduced = degrees % 360.0;
+        if reduced < -180.0 {
+            reduced += 360.0
+        } else if reduced > 180.0 {
+            reduced -= 360.0
         }
-
-        let skew = self.skew.get();
-        let cos_x = f64::cos(degrees.into_radians());
-        let sin_x = f64::sin(degrees.into_radians());
-        let cos_y = f64::cos(degrees.into_radians() + skew);
-        let sin_y = f64::sin(degrees.into_radians() + skew);
-        let scale_x = self.scale_x.get().unit();
-        let scale_y = self.scale_y.get().unit();
-        let mut matrix = self.matrix.get();
-        matrix.a = (scale_x * cos_x) as f32;
-        matrix.b = (scale_x * sin_x) as f32;
-        matrix.c = (scale_y * -sin_y) as f32;
-        matrix.d = (scale_y * cos_y) as f32;
-        self.matrix.set(matrix);
-
+        let changed = self.rotation.get() != Degrees::from(reduced);
+        if changed {
+            self.rotation.set(reduced.into());
+            self.update_matrix(degrees);
+        }
         changed
     }
 
@@ -561,33 +544,14 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.scale_x.get()
     }
 
-    fn set_scale_x(&self, mut value: Percent) -> bool {
-        let changed = self.scale_x.get() != value;
+    fn set_scale_x(&self, value: Percent) -> bool {
         self.set_transformed_by_script(true);
         self.cache_scale_rotation();
-        self.scale_x.set(value);
-
-        // Note - in order to match Flash's behavior, the 'scale_x' field is set to NaN
-        // (which gets reported back to ActionScript), but we treat it as 0 for
-        // the purposes of updating the matrix
-        if value.percent().is_nan() {
-            value = 0.0.into();
+        let changed = self.scale_x.get() != value;
+        if changed {
+            self.scale_x.set(value);
+            self.update_matrix(self.rotation.get().into());
         }
-
-        // Similarly, a rotation of `NaN` can be reported to ActionScript, but we
-        // treat it as 0.0 when calculating the matrix
-        let mut rot = self.rotation.get().into_radians();
-        if rot.is_nan() {
-            rot = 0.0;
-        }
-
-        let cos = f64::cos(rot);
-        let sin = f64::sin(rot);
-        let mut matrix = self.matrix.get();
-        matrix.a = (cos * value.unit()) as f32;
-        matrix.b = (sin * value.unit()) as f32;
-        self.matrix.set(matrix);
-
         changed
     }
 
@@ -596,35 +560,37 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.scale_y.get()
     }
 
-    fn set_scale_y(&self, mut value: Percent) -> bool {
-        let changed = self.scale_y.get() != value;
+    fn set_scale_y(&self, value: Percent) -> bool {
         self.set_transformed_by_script(true);
         self.cache_scale_rotation();
-        self.scale_y.set(value);
-
-        // Note - in order to match Flash's behavior, the 'scale_y' field is set to NaN
-        // (which gets reported back to ActionScript), but we treat it as 0 for
-        // the purposes of updating the matrix
-        if value.percent().is_nan() {
-            value = 0.0.into();
+        let changed = self.scale_y.get() != value;
+        if changed {
+            self.scale_y.set(value);
+            self.update_matrix(self.rotation.get().into());
         }
-
-        // Similarly, a rotation of `NaN` can be reported to ActionScript, but we
-        // treat it as 0.0 when calculating the matrix
-        let mut rot = self.rotation.get().into_radians();
-        if rot.is_nan() {
-            rot = 0.0;
-        }
-
-        let skew = self.skew.get();
-        let cos = f64::cos(rot + skew);
-        let sin = f64::sin(rot + skew);
-        let mut matrix = self.matrix.get();
-        matrix.c = (-sin * value.unit()) as f32;
-        matrix.d = (cos * value.unit()) as f32;
-        self.matrix.set(matrix);
-
         changed
+    }
+
+    /// Rebuilds the matrix's scale, rotation and skew terms from the stored scales and skew and
+    /// the given rotation, in 16.16 fixed point as Flash Player does.
+    ///
+    /// A NaN scale or rotation is reported back to ActionScript, but is treated as 0 here.
+    fn update_matrix(&self, rotation: f64) {
+        let rotation = if rotation.is_nan() { 0.0 } else { rotation };
+        let fixed_scale = |scale: Percent| {
+            let unit = scale.unit();
+            if unit.is_nan() { 0 } else { to_fixed(unit) }
+        };
+        let scale_x = fixed_scale(self.scale_x.get());
+        let scale_y = fixed_scale(self.scale_y.get());
+        let (sin_x, cos_x) = fixed_sin_cos(rotation);
+        let (sin_y, cos_y) = fixed_sin_cos(rotation + self.skew.get().to_degrees());
+        let mut matrix = self.matrix.get();
+        matrix.a = from_fixed(fixed_mul(scale_x, cos_x));
+        matrix.b = from_fixed(fixed_mul(scale_x, sin_x));
+        matrix.c = from_fixed(-fixed_mul(scale_y, sin_y));
+        matrix.d = from_fixed(fixed_mul(scale_y, cos_y));
+        self.matrix.set(matrix);
     }
 
     fn name(&self) -> Option<AvmString<'gc>> {
@@ -3082,6 +3048,52 @@ bitflags! {
         /// The options used for mouse picking, such as clicking on buttons.
         const MOUSE_PICK = Self::SKIP_MASK.bits() | Self::SKIP_INVISIBLE.bits();
     }
+}
+
+/// A number in 16.16 fixed point, cut toward zero. Out of range becomes `i32::MIN`.
+fn to_fixed(value: f64) -> i32 {
+    let fixed = (value * 65536.0).trunc();
+    if fixed >= f64::from(i32::MIN) && fixed <= f64::from(i32::MAX) {
+        fixed as i32
+    } else {
+        i32::MIN
+    }
+}
+
+fn from_fixed(value: i64) -> f32 {
+    (value as f64 / 65536.0) as f32
+}
+
+/// Two 16.16 fixed-point numbers multiplied, rounded half up.
+fn fixed_mul(a: i32, b: i32) -> i64 {
+    (i64::from(a) * i64::from(b) + 32768) >> 16
+}
+
+/// The sine and cosine of an angle in degrees, in 16.16 fixed point, as Flash Player computes
+/// them for a display object's rotation.
+///
+/// The angle is cut to 1/65536 degree and folded into [0, 90]. The sine is read from a table of
+/// quarter degrees, interpolated with the remainder in degrees rather than in table steps.
+fn fixed_sin_cos(degrees: f64) -> (i32, i32) {
+    fn sin(angle: i32) -> i32 {
+        const DEG: i64 = 1 << 16;
+        let mut angle = i64::from(angle).rem_euclid(360 * DEG);
+        let mut sign = 1;
+        if angle >= 180 * DEG {
+            angle -= 180 * DEG;
+            sign = -1;
+        }
+        if angle > 90 * DEG {
+            angle = 180 * DEG - angle;
+        }
+        let index = angle >> 14;
+        let remainder = (angle & 0x3fff) as f64 / 65536.0;
+        let entry = |i: i64| (i as f64 / 4.0).to_radians().sin() * 65536.0;
+        let value = entry(index) + remainder * (entry(index + 1) - entry(index));
+        sign * (value + 0.5).floor() as i32
+    }
+    let angle = to_fixed(degrees);
+    (sin(angle), sin((90i32 << 16).wrapping_sub(angle)))
 }
 
 /// A binding from a property of an AVM1 StageObject to an EditText text field.

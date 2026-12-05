@@ -506,17 +506,7 @@ pub fn set_rotation<'gc>(
     let this = this.as_object().unwrap();
 
     if let Some(dobj) = this.as_display_object() {
-        let mut new_rotation = args.get_f64(0);
-
-        // Normalize into the range of [-180, 180].
-        new_rotation %= 360.0;
-        if new_rotation < -180.0 {
-            new_rotation += 360.0
-        } else if new_rotation > 180.0 {
-            new_rotation -= 360.0
-        }
-
-        dobj.set_rotation(Degrees::from(new_rotation));
+        dobj.set_rotation(Degrees::from(args.get_f64(0)));
     }
 
     Ok(Value::Undefined)
