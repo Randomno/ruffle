@@ -605,6 +605,24 @@ pub fn shape_hit_test(
     test_point: swf::Point<Twips>,
     local_matrix: &Matrix,
 ) -> bool {
+    shape_hit_test_parts(shape, test_point, local_matrix, true)
+}
+
+/// Like [`shape_hit_test`], but for the strokes of the shape only.
+pub fn shape_stroke_hit_test(
+    shape: &swf::Shape,
+    test_point: swf::Point<Twips>,
+    local_matrix: &Matrix,
+) -> bool {
+    shape_hit_test_parts(shape, test_point, local_matrix, false)
+}
+
+fn shape_hit_test_parts(
+    shape: &swf::Shape,
+    test_point: swf::Point<Twips>,
+    local_matrix: &Matrix,
+    fills: bool,
+) -> bool {
     let mut cursor = swf::Point::ZERO;
     let fill_rule = FillRule::from_flags(shape.flags);
     let mut winding = 0;
@@ -622,7 +640,7 @@ pub fn shape_hit_test(
                 // New styles indicates a new layer;
                 // Check if the point is within the current layer, then reset winding.
                 if let Some(new_styles) = &style_change.new_styles {
-                    if fill_rule.hit_test(winding) {
+                    if fills && fill_rule.hit_test(winding) {
                         return true;
                     }
                     line_styles = &new_styles.line_styles;
@@ -700,7 +718,7 @@ pub fn shape_hit_test(
             }
         }
     }
-    fill_rule.hit_test(winding)
+    fills && fill_rule.hit_test(winding)
 }
 
 /// Test whether the given point is contained within the paths specified by the draw commands.
