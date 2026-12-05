@@ -38,6 +38,7 @@ mod loader_display;
 mod morph_shape;
 mod movie_clip;
 mod stage;
+pub mod subpixel_hit_test;
 mod text;
 mod text_line;
 mod video;

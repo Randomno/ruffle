@@ -2714,7 +2714,12 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
             return false;
         }
 
-        if self.world_bounds(BoundsMode::Engine).contains(point) {
+        let mut bounds = self.world_bounds(BoundsMode::Engine);
+        if let Some(probe) = context.subpixel_hit_test {
+            // The point and the edges are rounded, so a point just outside can hit.
+            bounds = bounds.grow(probe.bounds_margin());
+        }
+        if bounds.contains(point) {
             let Some(local_matrix) = self.global_to_local_matrix() else {
                 return false;
             };

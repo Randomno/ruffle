@@ -18,6 +18,7 @@ use crate::backend::{
 };
 use crate::config::NetworkingAccessMode;
 use crate::context_menu::ContextMenuState;
+use crate::display_object::subpixel_hit_test::SubpixelProbe;
 use crate::display_object::{
     DisplayObject, EditText, MovieClip, SoundTransform, Stage, TDisplayObject,
     TDisplayObjectContainer,
@@ -247,6 +248,10 @@ pub struct UpdateContext<'gc> {
     // Movie clips whose frame scripts were registered during frame script phase
     // requires a separate clean-up pass when running frame-scripts instead of executing them in place
     pub frame_script_cleanup_queue: VecDeque<MovieClip<'gc>>,
+
+    /// Set during an AVM1 `hitTest(x, y, true)`: shapes are then tested on the screen's subpixel
+    /// grid, as Flash Player does.
+    pub subpixel_hit_test: Option<SubpixelProbe>,
 }
 
 impl<'gc> HasStringContext<'gc> for UpdateContext<'gc> {

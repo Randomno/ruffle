@@ -4,6 +4,7 @@ use crate::avm2::{
     StageObject as Avm2StageObject,
 };
 use crate::context::{RenderContext, UpdateContext};
+use crate::display_object::subpixel_hit_test::SubpixelProbe;
 use crate::display_object::{BoundsMode, DisplayObjectBase, HitTestOptions, TDisplayObject};
 use crate::drawing::Drawing;
 use crate::library::MovieLibrarySource;
@@ -127,6 +128,43 @@ impl<'gc> Graphic<'gc> {
     ///
     /// Shapes are not tessellated when they are defined: the first draw tessellates
     /// at the scale it is drawn at.
+    /// The subpixel hit test of an AVM1 `hitTest(x, y, true)`: the shape's fills as Flash
+    /// Player draws them, and its strokes by the exact point. `None` for a shape it doesn't cover.
+    fn hit_test_subpixel(
+        self,
+        probe: &SubpixelProbe,
+        point: Point<Twips>,
+        options: HitTestOptions,
+    ) -> Option<bool> {
+        if options.contains(HitTestOptions::SKIP_INVISIBLE) && !self.visible() {
+            return Some(false);
+        }
+        let bounds = self
+            .world_bounds(BoundsMode::Engine)
+            .grow(probe.bounds_margin());
+        if !bounds.contains(point) {
+            return Some(false);
+        }
+        let shape = &self.0.shared.get().shape;
+        let matrix = probe.matrix(self.into());
+        if ruffle_render::subpixel_hit_test::shape_fill_hit_test(
+            shape,
+            &matrix,
+            probe.subpixels,
+            probe.pixel,
+        )? {
+            return Some(true);
+        }
+        let Some(local_matrix) = self.global_to_local_matrix() else {
+            return Some(false);
+        };
+        Some(ruffle_render::shape_utils::shape_stroke_hit_test(
+            shape,
+            local_matrix * point,
+            &local_matrix,
+        ))
+    }
+
     fn get_or_retessellate_handle(
         self,
         context: &mut RenderContext<'_, 'gc>,
@@ -266,10 +304,17 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
 
     fn hit_test_shape(
         self,
-        _context: &mut UpdateContext<'gc>,
+        context: &mut UpdateContext<'gc>,
         point: Point<Twips>,
         options: HitTestOptions,
     ) -> bool {
+        if let Some(probe) = context.subpixel_hit_test
+            && self.0.drawing.get().is_none()
+            && let Some(hit) = self.hit_test_subpixel(&probe, point, options)
+        {
+            return hit;
+        }
+
         // Transform point to local coordinates and test.
         if (!options.contains(HitTestOptions::SKIP_INVISIBLE) || self.visible())
             && self.world_bounds(BoundsMode::Engine).contains(point)

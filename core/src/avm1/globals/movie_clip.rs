@@ -9,6 +9,7 @@ use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations,
 use crate::avm1::{self, ArrayBuilder, Object, Value};
 use crate::backend::navigator::NavigationMethod;
 use crate::context::UpdateContext;
+use crate::display_object::subpixel_hit_test::SubpixelProbe;
 use crate::display_object::{
     Bitmap, BoundsMode, Depth, DisplayObject, EditText, GotoInfo, HitTestOptions, MovieClip,
     StopOrPlay, TDisplayObject, TDisplayObjectContainer, TInteractiveObject,
@@ -246,7 +247,18 @@ pub fn hit_test<'gc>(
             let local = Point::from_pixels(x, y);
             let point = movie_clip.avm1_root_no_lock().local_to_global(local);
             let ret = if shape {
-                movie_clip.hit_test_shape(activation.context, point, HitTestOptions::AVM_HIT_TEST)
+                // Flash Player tests the pixel the point rounds to against the shapes as drawn
+                // on the screen's subpixel grid.
+                let root = movie_clip.avm1_root_no_lock();
+                let probe = SubpixelProbe::new(activation.context, root, local);
+                let outer = std::mem::replace(&mut activation.context.subpixel_hit_test, probe);
+                let ret = movie_clip.hit_test_shape(
+                    activation.context,
+                    point,
+                    HitTestOptions::AVM_HIT_TEST,
+                );
+                activation.context.subpixel_hit_test = outer;
+                ret
             } else {
                 movie_clip.hit_test_bounds(point)
             };
