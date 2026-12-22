@@ -742,27 +742,44 @@ impl<'gc> Object<'gc> {
 
     /// Checks if the object has a given named property.
     pub fn has_property(self, activation: &mut Activation<'_, 'gc>, name: AvmString<'gc>) -> bool {
+        self.has_any_property(activation, &[name])
+    }
+
+    /// Checks if the object has any of the given named properties, going through
+    /// the prototype chain only once.
+    pub fn has_any_property(
+        self,
+        activation: &mut Activation<'_, 'gc>,
+        names: &[AvmString<'gc>],
+    ) -> bool {
         let dobj = match self.native_no_super() {
             // `super` forwards property membership tests to its underlying object.
             NativeObject::Super(zuper) => {
-                return zuper.this().has_property(activation, name);
+                return zuper.this().has_any_property(activation, names);
             }
             native => native.as_display_object(),
         };
 
         // Normal property checks
         if dobj.is_none_or(|o| !o.avm1_removed()) {
-            if self.has_own_property(activation, name) {
+            if names
+                .iter()
+                .any(|name| self.has_own_property(activation, *name))
+            {
                 return true;
             } else if let Value::Object(proto) = self.proto(activation)
-                && proto.has_property(activation, name)
+                && proto.has_any_property(activation, names)
             {
                 return true;
             }
         }
 
         // Fallback: display object properties
-        dobj.is_some_and(|o| stage_object::has_display_object_property(o, activation, name))
+        dobj.is_some_and(|o| {
+            names
+                .iter()
+                .any(|name| stage_object::has_display_object_property(o, activation, *name))
+        })
     }
 
     /// Checks if the object has a given named property on itself (and not,

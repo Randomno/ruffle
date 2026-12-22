@@ -2349,13 +2349,8 @@ impl<'gc> MovieClip<'gc> {
                 self.avm1_root(),
             );
 
-            ClipEvent::BUTTON_EVENT_METHODS
-                .iter()
-                .copied()
-                .any(|handler| {
-                    let handler = AvmString::new_utf8(activation.gc(), handler);
-                    object.has_property(&mut activation, handler)
-                })
+            let handlers = ClipEvent::button_event_methods(activation.strings());
+            object.has_any_property(&mut activation, &handlers)
         } else {
             false
         }
