@@ -2978,6 +2978,10 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
             // (e.g., clip.onEnterFrame = foo).
             if self.should_fire_event_handlers(context, event)
                 && let Some(name) = event.method_name(&context.strings)
+                // Which clips get an `onEnterFrame` call is settled before any script of the tick
+                // runs. For other events it's settled when the call's turn comes.
+                && (event != ClipEvent::EnterFrame
+                    || handler_memory::should_call(context, self.into(), object, &name))
             {
                 context.action_queue.queue_action(
                     self.into(),

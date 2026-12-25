@@ -2250,7 +2250,10 @@ impl Player {
                 }
                 // Event handler method call (e.g. onEnterFrame).
                 ActionType::Method { object, name, args } => {
-                    if avm1::handler_memory::should_call(context, action.clip, object, &name) {
+                    // `onEnterFrame` was settled when the call was queued.
+                    if name == istr!(context, "onEnterFrame")
+                        || avm1::handler_memory::should_call(context, action.clip, object, &name)
+                    {
                         Avm1::run_stack_frame_for_method(action.clip, object, name, &args, context);
                     }
                 }
