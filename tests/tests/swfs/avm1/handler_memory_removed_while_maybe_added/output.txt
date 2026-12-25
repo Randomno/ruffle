@@ -1,0 +1,8 @@
+Flag off, inherited onPress removed: focused
+Flag off, never had one: refused
+Flag on, inherited onPress removed just before: focused
+Flag on, the first clip again: focused
+Flag on, never had one: refused
+Flag on, inherited onPress removed while on: focused
+Later, flag off, second clip: focused
+Later, flag off, third clip: focused

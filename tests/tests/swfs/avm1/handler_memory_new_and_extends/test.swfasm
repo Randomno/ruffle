@@ -1,0 +1,17 @@
+Swf(
+ version: 8,
+ frame_rate: 24,
+ tags: [
+ SetBackgroundColor("#FFFFFF"),
+ DoAction(Rascal(file: "setup.as")),
+ ShowFrame,
+ DoAction(Rascal(file: "new.as")),
+ ShowFrame,
+ DoAction(Rascal(file: "extends_before.as")),
+ // Push "Child", GetVariable, Push "Parent", GetVariable, Extends
+ Raw(code: 12, data: InlineBytes("960700004368696c64001c96080000506172656e74001c6900")),
+ DoAction(Rascal(file: "extends_after.as")),
+ ShowFrame,
+ End,
+ ],
+)

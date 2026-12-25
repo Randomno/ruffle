@@ -1,0 +1,3 @@
+Linked to onPress: focused
+Unlinked in the same script: refused
+Later: refused

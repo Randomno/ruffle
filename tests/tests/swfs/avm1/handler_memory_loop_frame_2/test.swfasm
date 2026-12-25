@@ -1,0 +1,10 @@
+Swf(
+ version: 8,
+ frame_rate: 30,
+ tags: [
+  ShowFrame,
+  DoAction(Rascal(file: "test.as")),
+  ShowFrame,
+  End,
+ ],
+)

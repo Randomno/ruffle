@@ -1,0 +1,6 @@
+_root.OnLoad called
+_root.OnEnterFrame called
+Set on frame 1, removed later: OnUnload called
+Later: OnUnload called
+Later: onUNLOAD called
+Done

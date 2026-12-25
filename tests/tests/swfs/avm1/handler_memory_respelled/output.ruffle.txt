@@ -1,0 +1,9 @@
+First spelling, upper_then_exact: lists ONPRESS | can take the focus: yes
+First spelling, exact_then_upper: lists onPress | can take the focus: yes
+Second spelling, upper_then_exact: lists ONPRESS | can take the focus: yes
+Second spelling, exact_then_upper: lists onPress | can take the focus: yes
+Later, upper_then_exact: lists ONPRESS | can take the focus: yes
+Later, exact_then_upper: lists onPress | can take the focus: yes
+Later, deleted_in_upper: lists onPress | can take the focus: yes
+Own ONPRESS deleted, onPress inherited, deleted_in_upper: lists onPress | can take the focus: yes
+Done

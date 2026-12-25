@@ -1,0 +1,15 @@
+num_ticks = 5
+
+[[compilers]]
+type = "Swfasm"
+source = "test.swfasm"
+target = "test.swf"
+
+[subtests.fp32]
+output_path = "output.txt"
+
+[subtests.fp7]
+output_path = "output.txt"
+
+[subtests.fp7.player_options]
+version = 7

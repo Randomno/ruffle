@@ -1,0 +1,16 @@
+Straight after, clip that never had onPress: doesn't take the focus
+Straight after, clip with its own onPress: takes the focus
+Straight after, clip whose own onPress was deleted: doesn't take the focus
+Straight after, clip whose inherited onPress was relinked away: doesn't take the focus
+Straight after, clip whose own onPress was deleted and that inherits one: takes the focus
+Later, clip that never had onPress: doesn't take the focus
+Later, clip with its own onPress: takes the focus
+Later, clip whose own onPress was deleted: doesn't take the focus
+Later, clip whose inherited onPress was relinked away: doesn't take the focus
+Later, clip whose own onPress was deleted and that inherits one: takes the focus
+After onPress is set on an unrelated object, clip that never had onPress: doesn't take the focus
+After onPress is set on an unrelated object, clip with its own onPress: takes the focus
+After onPress is set on an unrelated object, clip whose own onPress was deleted: doesn't take the focus
+After onPress is set on an unrelated object, clip whose inherited onPress was relinked away: doesn't take the focus
+After onPress is set on an unrelated object, clip whose own onPress was deleted and that inherits one: takes the focus
+Done

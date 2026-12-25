@@ -1,0 +1,7 @@
+onPress: flag before true, after setting it true; clip with it takes the focus true; onEnterFrame called true
+onPRESS: flag before true, after setting it true; clip with it takes the focus true; onENTERFRAME called false
+onpress: flag before true, after setting it true; clip with it takes the focus true; onenterframe called false
+oNPress: flag before true, after setting it true; clip with it takes the focus false; oNEnterFrame called false
+OnPress: flag before true, after setting it true; clip with it takes the focus false; OnEnterFrame called false
+ONPRESS: flag before true, after setting it true; clip with it takes the focus false; ONENTERFRAME called false
+foo: flag before true, after setting it true; clip with it takes the focus false; foo called false

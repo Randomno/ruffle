@@ -1,0 +1,4 @@
+Before new Parent(), focus is: null
+After new Parent(), focus is: _level0.clip2
+Before Child extends Parent, focus is: null
+After Child extends Parent, focus is: _level0.clip4

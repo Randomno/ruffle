@@ -1,0 +1,8 @@
+Clip whose own onPress was deleted and that inherits one: doesn't take the focus
+own onPress: takes the focus, clip.onPress is 1
+own onPress, movie loaded: doesn't take the focus, clip.onPress is undefined
+inherited onPress, movie loaded: doesn't take the focus, clip.onPress is undefined
+inherited onPress relinked away: takes the focus, clip.onPress is undefined
+inherited onPress relinked away, movie loaded: doesn't take the focus, clip.onPress is undefined
+inherited onPress relinked away, unloaded: doesn't take the focus, clip.onPress is undefined
+Done

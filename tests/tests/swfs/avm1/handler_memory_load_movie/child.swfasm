@@ -1,0 +1,8 @@
+Swf(
+ version: 6,
+ frame_rate: 30,
+ tags: [
+ ShowFrame,
+ End,
+ ],
+)
