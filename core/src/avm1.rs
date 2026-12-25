@@ -17,6 +17,7 @@ mod error;
 mod flv;
 mod fscommand;
 pub(crate) mod globals;
+pub mod handler_memory;
 mod object;
 mod object_reference;
 mod parameters;

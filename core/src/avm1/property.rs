@@ -54,6 +54,9 @@ pub struct Property<'gc> {
     setter: Option<Object<'gc>>,
     #[collect(require_static)]
     attributes: Attribute,
+    /// Whether it was ever set by a name that counts as an event handler's, see
+    /// `avm1::handler_memory`. In SWF 6 that can differ from the name it's listed by.
+    set_as_handler: bool,
 }
 
 impl<'gc> Property<'gc> {
@@ -64,6 +67,7 @@ impl<'gc> Property<'gc> {
             getter: None,
             setter: None,
             attributes,
+            set_as_handler: false,
         }
     }
 
@@ -78,6 +82,7 @@ impl<'gc> Property<'gc> {
             getter: Some(getter),
             setter,
             attributes,
+            set_as_handler: false,
         }
     }
 
@@ -113,6 +118,14 @@ impl<'gc> Property<'gc> {
     pub fn set_virtual(&mut self, getter: Object<'gc>, setter: Option<Object<'gc>>) {
         self.getter = Some(getter);
         self.setter = setter;
+    }
+
+    pub fn set_as_handler(&self) -> bool {
+        self.set_as_handler
+    }
+
+    pub fn mark_set_as_handler(&mut self) {
+        self.set_as_handler = true;
     }
 
     /// List this property's attributes.

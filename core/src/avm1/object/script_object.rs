@@ -4,11 +4,11 @@ use crate::avm1::function::{ExecutionName, ExecutionReason, FunctionObject};
 use crate::avm1::object::{NativeObject, stage_object};
 use crate::avm1::property::{Attribute, Property};
 use crate::avm1::property_map::{Entry, PropertyMap};
-use crate::avm1::{ObjectPtr, Value};
+use crate::avm1::{ObjectPtr, Value, handler_memory};
 use crate::context::UpdateContext;
 use crate::display_object::{DisplayObject, TDisplayObject as _};
 use crate::ecma_conversions::f64_to_wrapping_i32;
-use crate::string::{AvmString, StringContext};
+use crate::string::{AvmString, StringContext, WStr};
 use core::{fmt, mem};
 use gc_arena::lock::RefLock;
 use gc_arena::{Collect, DynamicRoot, Gc, GcWeak, Mutation, Rootable};
@@ -202,6 +202,22 @@ impl<'gc> Object<'gc> {
         Ok(())
     }
 
+    /// Like `get_data`, but needs no activation.
+    pub(in crate::avm1) fn own_data(self, name: AvmString<'gc>) -> Option<Value<'gc>> {
+        let data = self.0.borrow();
+        data.properties.get(name, true).map(|p| p.data())
+    }
+
+    /// Combines the bits that `f` gives for the names of all own properties that count as event
+    /// handlers.
+    pub(in crate::avm1) fn own_handler_names(self, f: impl Fn(&WStr) -> u32) -> u32 {
+        let data = self.0.borrow();
+        data.properties
+            .iter()
+            .filter(|(k, p)| p.set_as_handler() || handler_memory::is_handler(k))
+            .fold(0, |bits, (k, _)| bits | f(&k))
+    }
+
     // TODO: Make an iterator?
     pub fn own_properties(self) -> Vec<(AvmString<'gc>, Value<'gc>)> {
         self.0
@@ -325,7 +341,11 @@ impl<'gc> Object<'gc> {
             .entry(name, activation.is_case_sensitive())
         {
             Entry::Occupied(mut entry) => {
-                entry.get_mut().set_data(value);
+                let property = entry.get_mut();
+                property.set_data(value);
+                if handler_memory::is_handler(&name) {
+                    property.mark_set_as_handler();
+                }
             }
             Entry::Vacant(entry) => {
                 entry.insert(Property::new_stored(value, Attribute::empty()));

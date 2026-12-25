@@ -1,5 +1,6 @@
 use crate::DEFAULT_PLAYER_VERSION;
 use crate::avm_rng::AvmRng;
+use crate::avm1;
 use crate::avm1::Attribute;
 use crate::avm1::Avm1;
 use crate::avm1::Object;
@@ -2249,7 +2250,9 @@ impl Player {
                 }
                 // Event handler method call (e.g. onEnterFrame).
                 ActionType::Method { object, name, args } => {
-                    Avm1::run_stack_frame_for_method(action.clip, object, name, &args, context);
+                    if avm1::handler_memory::should_call(context, action.clip, object, &name) {
+                        Avm1::run_stack_frame_for_method(action.clip, object, name, &args, context);
+                    }
                 }
 
                 // Event handler method call (e.g. onEnterFrame).

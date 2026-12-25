@@ -3,6 +3,7 @@ use crate::avm1::ActivationIdentifier as Avm1ActivationIdentifier;
 use crate::avm1::Avm1;
 use crate::avm1::ExecutionReason as Avm1ExecutionReason;
 use crate::avm1::globals::AVM_DEPTH_BIAS;
+use crate::avm1::handler_memory;
 use crate::avm1::{Activation as Avm1Activation, ActivationIdentifier};
 use crate::avm1::{NativeObject as Avm1NativeObject, Object as Avm1Object};
 use crate::avm2::Activation as Avm2Activation;
@@ -2342,22 +2343,8 @@ impl<'gc> MovieClip<'gc> {
             true
         } else if self.avm1_parent().is_none() {
             false
-        } else if let Some(object) = self.0.object1.get() {
-            let mut activation = Avm1Activation::from_nothing(
-                context,
-                ActivationIdentifier::root("[Mouse Pick]"),
-                self.avm1_root(),
-            );
-
-            ClipEvent::BUTTON_EVENT_METHODS
-                .iter()
-                .copied()
-                .any(|handler| {
-                    let handler = AvmString::new_utf8(activation.gc(), handler);
-                    object.has_property(&mut activation, handler)
-                })
         } else {
-            false
+            handler_memory::handlers(context, self.into()) & handler_memory::BUTTON_HANDLERS != 0
         }
     }
 

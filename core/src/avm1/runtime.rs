@@ -351,6 +351,10 @@ impl<'gc> Avm1<'gc> {
         }
     }
 
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
     pub fn stack_len(&self) -> usize {
         self.stack.len()
     }
