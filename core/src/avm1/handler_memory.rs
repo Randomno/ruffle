@@ -55,6 +55,8 @@ const LOOKUP_LIMIT: usize = 256;
 pub struct HandlerState {
     maybe_added: Cell<bool>,
     first_tick_done: Cell<bool>,
+    /// A link closed a loop that Flash Player would search forever.
+    hung: Cell<bool>,
 }
 
 impl HandlerState {
@@ -62,7 +64,12 @@ impl HandlerState {
         Self {
             maybe_added: Cell::new(true),
             first_tick_done: Cell::new(false),
+            hung: Cell::new(false),
         }
+    }
+
+    pub fn take_hang(&self) -> bool {
+        self.hung.replace(false)
     }
 
     /// A property was set on some object. A function's local variables and parameters count too,
@@ -135,7 +142,7 @@ fn search<'gc>(context: &UpdateContext<'gc>, proto: Option<Value<'gc>>) {
     let Some(Value::Object(mut current)) = proto else {
         return;
     };
-    // TODO: Flash Player has no loop check (this is Brent's algorithm), so it hangs on a loop.
+    // Flash Player has no loop check. This one (Brent's algorithm) only stands in for the hang.
     let mut marker = current;
     let mut steps = 0u64;
     let mut limit = 1u64;
@@ -149,6 +156,7 @@ fn search<'gc>(context: &UpdateContext<'gc>, proto: Option<Value<'gc>>) {
         };
         current = proto;
         if Object::ptr_eq(current, marker) {
+            state.hung.set(true);
             return;
         }
         steps += 1;
