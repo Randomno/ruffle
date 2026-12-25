@@ -2920,6 +2920,15 @@ macro_rules! impl_downcast_methods {
 }
 
 impl<'gc> DisplayObject<'gc> {
+    /// See `avm1::handler_memory`.
+    pub fn avm1_handler_memory(self) -> Option<&'gc Cell<u32>> {
+        match self {
+            Self::MovieClip(clip) => Some(clip.avm1_handler_memory()),
+            Self::Avm1Button(button) => Some(button.handler_memory()),
+            _ => None,
+        }
+    }
+
     pub fn ptr_eq<T: TDisplayObject<'gc>>(a: T, b: T) -> bool {
         std::ptr::eq(a.as_ptr(), b.as_ptr())
     }

@@ -2,6 +2,7 @@ use crate::avm1;
 use crate::avm1::function::ExecutionReason;
 use crate::avm1::globals::create_globals;
 use crate::avm1::globals::object::broadcast_internal;
+use crate::avm1::handler_memory::HandlerState;
 use crate::avm1::object::{ObjectWeak, stage_object};
 use crate::avm1::property_map::PropertyMap;
 use crate::avm1::scope::Scope;
@@ -108,6 +109,9 @@ pub struct Avm1<'gc> {
     /// class have already been defined on, see
     /// `avm1::property_decl::define_lazy_proto_properties`.
     lazy_initialized_prototypes: Vec<ObjectWeak<'gc>>,
+
+    /// See `avm1::handler_memory`.
+    handler_state: HandlerState,
 }
 
 impl<'gc> Avm1<'gc> {
@@ -129,6 +133,7 @@ impl<'gc> Avm1<'gc> {
 
             use_new_invalid_bounds_value: false,
             lazy_initialized_prototypes: Vec::new(),
+            handler_state: HandlerState::new(),
         }
     }
 
@@ -338,6 +343,11 @@ impl<'gc> Avm1<'gc> {
         self.has_mouse_listener
     }
 
+    /// See `avm1::handler_memory`.
+    pub fn handler_state(&self) -> &HandlerState {
+        &self.handler_state
+    }
+
     /// Halts the AVM, preventing execution of any further actions.
     ///
     /// If the AVM is currently evaluating an action, it will continue until it realizes that it has
@@ -509,6 +519,8 @@ impl<'gc> Avm1<'gc> {
         // would ordinarily be phased is instead run all at once in whatever order
         // the SWF requests it.
         *context.frame_phase = FramePhase::Idle;
+
+        avm1::handler_memory::frame_tick(context);
 
         // AVM1 execution order is determined by the global execution list, based on instantiation order.
         let mut prev: Option<MovieClip<'gc>> = None;

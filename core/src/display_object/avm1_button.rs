@@ -1,4 +1,4 @@
-use crate::avm1::{Activation, ActivationIdentifier, NativeObject, Object, Value};
+use crate::avm1::{Activation, ActivationIdentifier, NativeObject, Object, Value, handler_memory};
 use crate::avm2::StageObject as Avm2StageObject;
 use crate::backend::audio::AudioManager;
 use crate::backend::ui::MouseCursor;
@@ -51,6 +51,7 @@ pub struct Avm1ButtonData<'gc> {
     state: Cell<ButtonState>,
     tracking: Cell<ButtonTracking>,
     initialized: Cell<bool>,
+    handler_memory: Cell<u32>,
 }
 
 #[derive(Clone, Collect)]
@@ -64,6 +65,10 @@ struct Avm1ButtonDataMut<'gc> {
 }
 
 impl<'gc> Avm1Button<'gc> {
+    pub fn handler_memory(self) -> &'gc Cell<u32> {
+        &Gc::as_ref(self.0).handler_memory
+    }
+
     pub fn from_swf_tag(
         button: &swf::Button,
         movie: SwfMovie<'gc>,
@@ -106,6 +111,7 @@ impl<'gc> Avm1Button<'gc> {
                 ),
                 state: Cell::new(ButtonState::Up),
                 initialized: Cell::new(false),
+                handler_memory: Cell::new(0),
                 object: Lock::new(None),
                 tracking: Cell::new(if button.is_track_as_menu {
                     ButtonTracking::Menu
@@ -283,6 +289,7 @@ impl<'gc> TDisplayObject<'gc> for Avm1Button<'gc> {
             let proto = constr.and_then(|c| c.prototype(&activation));
             let native = NativeObject::Button(self);
             let object = Object::new_with_native(activation.strings(), proto, native);
+            handler_memory::linked(&mut activation, proto);
 
             let obj = unlock!(Gc::write(activation.gc(), self.0), Avm1ButtonData, object);
             obj.set(Some(object));

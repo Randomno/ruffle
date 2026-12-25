@@ -190,6 +190,7 @@ impl<'gc> Object<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<(), Error<'gc>> {
         // TODO: Call watchers.
+        activation.context.avm1.handler_state().property_set(&name);
         match self
             .0
             .borrow_mut(activation.gc())
@@ -312,6 +313,8 @@ impl<'gc> Object<'gc> {
             }
         }
 
+        activation.context.avm1.handler_state().property_set(&name);
+
         let (property_id, setter) = self
             .0
             .borrow()
@@ -351,6 +354,10 @@ impl<'gc> Object<'gc> {
                 entry.insert(Property::new_stored(value, Attribute::empty()));
             }
         };
+
+        if &*name == b"__proto__" {
+            handler_memory::linked(activation, Some(value));
+        }
 
         Ok(())
     }
@@ -495,17 +502,22 @@ impl<'gc> Object<'gc> {
             return false;
         }
 
-        if let Entry::Occupied(mut entry) = self
+        let removed = match self
             .0
             .borrow_mut(activation.gc())
             .properties
             .entry(name, activation.is_case_sensitive())
-            && entry.get().can_delete()
         {
-            entry.remove_entry();
-            return true;
+            Entry::Occupied(mut entry) if entry.get().can_delete() => {
+                entry.remove_entry();
+                true
+            }
+            _ => false,
+        };
+        if removed {
+            handler_memory::property_deleted(self, &name);
         }
-        false
+        removed
     }
 
     /// Define a virtual property onto a given object.
@@ -560,6 +572,7 @@ impl<'gc> Object<'gc> {
             return;
         }
 
+        activation.context.avm1.handler_state().property_set(&name);
         match self
             .0
             .borrow_mut(activation.gc())

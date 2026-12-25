@@ -4,7 +4,7 @@ use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject};
 use crate::avm1::property::Attribute;
 use crate::avm1::runtime::skip_actions;
 use crate::avm1::scope::{Scope, ScopeClass};
-use crate::avm1::{ArrayBuilder, Object, Value, fscommand, globals, scope};
+use crate::avm1::{ArrayBuilder, Object, Value, fscommand, globals, handler_memory, scope};
 use crate::backend::navigator::{NavigationMethod, Request};
 use crate::context::UpdateContext;
 use crate::display_object::{
@@ -1193,6 +1193,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let super_prototype = superclass.get(istr!(self, "prototype"), self)?;
 
         let sub_prototype = Object::new(self.strings(), Some(super_prototype));
+        handler_memory::linked(self, Some(super_prototype));
 
         sub_prototype.define_value(
             self.gc(),
@@ -1597,6 +1598,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         } else {
             let proto = self.resolve_prototype([istr!(self, "Object")]);
             let object = Object::new(&self.context.strings, proto);
+            handler_memory::linked(self, proto);
             for _ in 0..num_props as usize {
                 let value = self.context.avm1.pop();
                 let name_val = self.context.avm1.pop();

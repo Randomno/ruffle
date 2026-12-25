@@ -2223,6 +2223,7 @@ impl Player {
                             prototype,
                             Attribute::DONT_ENUM | Attribute::DONT_DELETE,
                         );
+                        avm1::handler_memory::linked(&mut activation, Some(prototype));
                         for event in events {
                             let _ = activation.run_child_frame_for_action(
                                 "[Actions]",

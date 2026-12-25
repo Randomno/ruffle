@@ -1,6 +1,0 @@
-Local variable foo: takes the focus
-Local variable onPress in a register: takes the focus
-Local variable onPress declared without a value: takes the focus
-Local variable onPress set: takes the focus
-Parameter named onPress: takes the focus
-Done

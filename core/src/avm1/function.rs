@@ -9,7 +9,7 @@ use crate::avm1::property::Attribute;
 use crate::avm1::property_decl::PropertyOrder;
 use crate::avm1::scope::Scope;
 use crate::avm1::value::Value;
-use crate::avm1::{ArrayBuilder, Object};
+use crate::avm1::{ArrayBuilder, Object, handler_memory};
 use crate::display_object::TDisplayObject;
 use crate::string::{AvmString, StringContext, SwfStrExt as _};
 use crate::tag_utils::SwfSlice;
@@ -395,6 +395,8 @@ impl<'gc> Avm1Function<'gc> {
             if let Some(register) = param.register {
                 frame.set_local_register(register.get(), value);
             } else {
+                let handler_state = frame.context.avm1.handler_state();
+                handler_state.property_set(&param.name);
                 frame.force_define_local(param.name, value);
             }
         }
@@ -709,6 +711,7 @@ impl<'gc> FunctionObject<'gc> {
     ) -> Result<Value<'gc>, Error<'gc>> {
         let prototype = callee.prototype(activation);
         let this = Object::new(activation.strings(), prototype);
+        handler_memory::linked(activation, prototype);
 
         Self::define_constructor_props(activation, this, callee.into());
 

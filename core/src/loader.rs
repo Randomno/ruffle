@@ -2,6 +2,7 @@
 
 use crate::avm1::globals::file_reference::FileReferenceObject as Avm1FileReferenceObject;
 use crate::avm1::globals::object::broadcast_internal;
+use crate::avm1::handler_memory;
 use crate::avm1::{Activation, ActivationIdentifier};
 use crate::avm1::{Attribute, Avm1};
 use crate::avm1::{ExecutionReason, NativeObject};
@@ -1806,6 +1807,7 @@ impl<'gc> MovieLoader<'gc> {
                                 new_proto,
                                 Attribute::DONT_ENUM | Attribute::DONT_DELETE,
                             );
+                            handler_memory::movie_replaced(activation.context, mc.into());
                         }
                     }
 

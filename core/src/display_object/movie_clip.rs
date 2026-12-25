@@ -216,6 +216,7 @@ pub struct MovieClipData<'gc> {
 
     flags: Cell<MovieClipFlags>,
     clip_event_flags: Cell<ClipEventFlag>,
+    avm1_handler_memory: Cell<u32>,
 
     has_pending_script: Cell<bool>,
 
@@ -255,6 +256,7 @@ impl<'gc> MovieClipData<'gc> {
             object2: Lock::new(None),
             clip_event_handlers: OnceCell::new(),
             clip_event_flags: Cell::new(ClipEventFlag::empty()),
+            avm1_handler_memory: Cell::new(0),
             flags: Cell::new(MovieClipFlags::empty()),
             drawing: OnceCell::new(),
             avm2_enabled: Cell::new(true),
@@ -404,6 +406,8 @@ impl<'gc> MovieClip<'gc> {
         write.flags.set(MovieClipFlags::PLAYING);
         write.current_frame.set(0);
         write.audio_stream.take();
+
+        handler_memory::movie_replaced(context, self.into());
     }
 
     pub fn set_initialized(self) {
@@ -2036,6 +2040,7 @@ impl<'gc> MovieClip<'gc> {
                 avm1_prototype,
                 Avm1NativeObject::MovieClip(self),
             );
+            handler_memory::linked(&mut activation, avm1_prototype);
             let write = Gc::write(activation.gc(), self.0);
             unlock!(write, MovieClipData, object1).set(Some(object));
 
@@ -2330,6 +2335,10 @@ impl<'gc> MovieClip<'gc> {
 
     pub fn drawing(&self) -> Option<Ref<'_, Drawing>> {
         self.0.drawing.get().map(|d| d.borrow())
+    }
+
+    pub fn avm1_handler_memory(self) -> &'gc Cell<u32> {
+        &Gc::as_ref(self.0).avm1_handler_memory
     }
 
     pub fn is_button_mode(self, context: &mut UpdateContext<'gc>) -> bool {
